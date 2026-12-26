@@ -4,7 +4,7 @@
 
 `fisa` 像反汇编器拆解机器码那样拆解文件格式：容器层是头部、记录与偏移，压缩层是位域、Huffman 建表、字面量和 LZ77 回溯引用。它不执行指令、不是虚拟机，只做可读、可校验的语法解码。
 
-当前版本支持 **ZIP 容器 + DEFLATE 位流**；架构按格式分层，后续可继续接入 PNG、JPEG、字体等文件格式。
+当前版本支持 **ZIP 容器 + DEFLATE 位流**，并在 `alt.html` 中支持 **JPEG 标记流 + 基线熵码位流**；架构按格式分层，后续可继续接入 PNG、字体等文件格式。
 
 - 在线版：<https://geno1024-aigc.github.io/fisa/>
 - 另一版界面（fisa lab）：<https://geno1024-aigc.github.io/fisa/alt.html>
@@ -16,8 +16,9 @@
 - **ZIP64 与异常结构**：解析 ZIP64 扩展大小/偏移、数据描述符（有无可选签名）、前置数据导致的偏移修正，并报告截断、重叠、不一致等警告。
 - **Extra fields 解码**：`0x0001` ZIP64、`0x000a` NTFS、`0x5455` 扩展时间戳、`0x6375`/`0x7075` Unicode 注释与文件名、`0x7875` Unix UID/GID、`0x9901` AES、`0xd935` Android alignment 等。
 - **DEFLATE 位流反汇编**：`STORED` / `FIXED` / `DYNAMIC` 块；动态 Huffman 码表建表指令、`LIT`、`MATCH`、`ENDBLOCK` 与错误指令。每条指令标出比特偏移、比特长度、字节范围和字段说明。
-- **输出校验，不执行**：重建解压字节流，与目录中的 CRC-32、未压缩大小比对；`STORED` 条目按原始载荷校验。校验通过/失败/未完整解码都有独立状态。
-- **两套独立界面**：原版三栏暗/亮色反汇编器（`index.html`）完整保留；新增 `alt.html`（fisa lab）采用浅色纸墨风格、文件字节图谱（Byte Map）、摘要条与编号工作区，并复用同一套解析内核与校验逻辑。
+- **JPEG 标记流与基线熵码反汇编**（`alt.html`）：按 ITU-T T.81 解析 `SOI` / `APPn` / `COM` / `DQT` / `DHT` / `SOF` / `DRI` / `SOS` / `RSTn` / `EOI` 与原始扫描段，解码 JFIF、Exif、Adobe、量化表与 Huffman 码表；基线扫描反汇编为 `DC`、`AC`、`EOB`、`ZRL`、`RST` 指令，处理 `0xFF00` 字节填充与重启间隔，并报告渐进 / 扩展编码等未解码扫描。
+- **输出校验，不执行**：重建解压字节流，与目录中的 CRC-32、未压缩大小比对；`STORED` 条目按原始载荷校验；JPEG 校验标记流与 MCU / 块覆盖。校验通过/失败/未完整解码都有独立状态。
+- **两套独立界面**：原版三栏暗/亮色反汇编器（`index.html`）完整保留；新增 `alt.html`（fisa lab）采用浅色纸墨风格、文件字节图谱（Byte Map）、摘要条与编号工作区，自动识别 ZIP / JPEG 并复用同一套解析内核与校验逻辑。
 - **纯静态、零运行时依赖**：原生 HTML/CSS/ES Modules，文件只在浏览器内存中解析，不上传服务器。
 
 ## 快速开始
@@ -34,7 +35,7 @@ python3 scripts/build.py --no-bump
 python3 -m http.server 8000 --directory _site
 ```
 
-打开页面后会自动载入内置示例 `demo.zip`，也可以点击「打开 ZIP」或把 `.zip` 文件拖进窗口。示例归档同时包含 `DEFLATE` 条目、`STORED` 条目、UTF-8 文件名、扩展时间戳和归档注释。新版界面位于同站点的 `alt.html`（本地预览为 `http://localhost:8000/alt.html`），两者互不覆盖。
+打开页面后会自动载入内置示例 `demo.zip`，也可以点击「打开 ZIP」或把 `.zip` 文件拖进窗口。示例归档同时包含 `DEFLATE` 条目、`STORED` 条目、UTF-8 文件名、扩展时间戳和归档注释。新版界面位于同站点的 `alt.html`（本地预览为 `http://localhost:8000/alt.html`），提供「ZIP 示例」与「JPEG 示例」两个按钮，并可按 `FF D8` 魔数自动识别拖入 / 打开的 `.jpg` 文件；两者互不覆盖。
 
 ### 快捷键
 
@@ -46,17 +47,18 @@ python3 -m http.server 8000 --directory _site
 | `Home` / `End` | 跳到首行 / 末行 |
 | `Esc` | 清除所选指令或退出筛选框 |
 
-## 当前 ZIP / DEFLATE 支持范围
+## 当前支持范围
 
 | 范围 | 支持情况 |
 |---|---|
-| 容器 | 普通 ZIP、ZIP64、多条目、归档注释、文件注释、数据描述符、前置数据（偏移基址修正） |
-| 压缩方法 | `STORED (0)` 与 `DEFLATE (8)` 反汇编；其他方法保留原始载荷并明确标记「暂不支持」 |
-| 加密 | 不加密流；检测到加密标志位时显示原始密文字节与警告 |
-| 分卷 | 仅支持当前磁盘内可解析的结构，检测到多卷时给出警告 |
-| 资源限制 | 解压输出默认上限 64 MiB；反汇编初始最多 40,000 条指令，界面可继续解码；超大归档的条目/记录列表分批渲染 |
+| ZIP 容器 | 普通 ZIP、ZIP64、多条目、归档注释、文件注释、数据描述符、前置数据（偏移基址修正） |
+| DEFLATE | `STORED (0)` 与 `DEFLATE (8)` 反汇编；其他方法保留原始载荷并明确标记「暂不支持」 |
+| ZIP 加密 / 分卷 | 不加密流；检测到加密标志位时显示原始密文字节与警告；仅支持当前磁盘内可解析的结构 |
+| JPEG 标记 | `SOI`、`APP0..15`（JFIF / Exif / Adobe）、`COM`、`DQT`、`DHT`、`SOF0/1/2/…`、`DRI`、`SOS`、`RST0..7`、`EOI` 与未知标记段 |
+| JPEG 熵码 | 基线顺序扫描反汇编为 `DC`、`AC`、`EOB`、`ZRL`、`RST`，支持 `0xFF00` 去填充与重启间隔；渐进 / 扩展扫描保留原始熵码字节并给出警告 |
+| 资源限制 | 解压输出默认上限 64 MiB；反汇编初始最多 40,000 条指令，界面可继续解码；扫描熵码默认上限 4 MiB；超大归档的条目/记录列表分批渲染 |
 
-每条 DEFLATE 指令会展示其占用的比特，但 DEFLATE 的位读取顺序是 LSB-first，而 Huffman 码本身按 MSB-first 进入解码器；Inspector 的 bit grid 按字节内 bit 7 → bit 0 展示，并高亮该指令实际占用的位。
+每条 DEFLATE / JPEG 指令会展示其占用的比特：DEFLATE 的位读取顺序是 LSB-first，JPEG 的熵码与 Huffman 码均为 MSB-first；两者共用 `src/core/huffman.js` 的规范 Huffman 码构造。Inspector 的 bit grid 按字节内 bit 7 → bit 0 展示，并高亮该指令实际占用的位。
 
 ## 项目结构
 
@@ -70,6 +72,7 @@ src/
   app.js                    原版界面状态、渲染、交互与校验流程
   alt.js                    新版界面状态、字节图谱、交互与校验流程
   demo-data.js              内置示例 ZIP（由脚本生成）
+  demo-jpeg.js              内置示例 JPEG（由脚本生成）
   core/
     bytes.js                字节读取、十六进制/ASCII 预览、编码与时间格式
     bitreader.js            LSB-first 位读取器
@@ -77,6 +80,7 @@ src/
     huffman.js              规范 Huffman 树与固定码表
   formats/
     deflate/disasm.js       DEFLATE 反汇编与输出重建
+    jpeg/parser.js          JPEG 标记流与基线熵码反汇编（alt.html）
     zip/parser.js           ZIP 容器解析与记录流
     zip/extras.js           Extra field 解析与解码
 scripts/
