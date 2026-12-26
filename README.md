@@ -7,6 +7,7 @@
 当前版本支持 **ZIP 容器 + DEFLATE 位流**；架构按格式分层，后续可继续接入 PNG、JPEG、字体等文件格式。
 
 - 在线版：<https://geno1024-aigc.github.io/fisa/>
+- 另一版界面（fisa lab）：<https://geno1024-aigc.github.io/fisa/alt.html>
 - 仓库：<https://github.com/Geno1024-AIGC/fisa>
 
 ## 功能
@@ -16,7 +17,7 @@
 - **Extra fields 解码**：`0x0001` ZIP64、`0x000a` NTFS、`0x5455` 扩展时间戳、`0x6375`/`0x7075` Unicode 注释与文件名、`0x7875` Unix UID/GID、`0x9901` AES、`0xd935` Android alignment 等。
 - **DEFLATE 位流反汇编**：`STORED` / `FIXED` / `DYNAMIC` 块；动态 Huffman 码表建表指令、`LIT`、`MATCH`、`ENDBLOCK` 与错误指令。每条指令标出比特偏移、比特长度、字节范围和字段说明。
 - **输出校验，不执行**：重建解压字节流，与目录中的 CRC-32、未压缩大小比对；`STORED` 条目按原始载荷校验。校验通过/失败/未完整解码都有独立状态。
-- **反汇编器式界面**：三栏布局（归档条目 / 指令与记录列表 / Inspector），支持流视图、头部字段、十六进制高亮、Huffman 码表、明暗主题、拖放打开、筛选与键盘导航。
+- **两套独立界面**：原版三栏暗/亮色反汇编器（`index.html`）完整保留；新增 `alt.html`（fisa lab）采用浅色纸墨风格、文件字节图谱（Byte Map）、摘要条与编号工作区，并复用同一套解析内核与校验逻辑。
 - **纯静态、零运行时依赖**：原生 HTML/CSS/ES Modules，文件只在浏览器内存中解析，不上传服务器。
 
 ## 快速开始
@@ -33,7 +34,7 @@ python3 scripts/build.py --no-bump
 python3 -m http.server 8000 --directory _site
 ```
 
-打开页面后会自动载入内置示例 `demo.zip`，也可以点击「打开 ZIP」或把 `.zip` 文件拖进窗口。示例归档同时包含 `DEFLATE` 条目、`STORED` 条目、UTF-8 文件名、扩展时间戳和归档注释。
+打开页面后会自动载入内置示例 `demo.zip`，也可以点击「打开 ZIP」或把 `.zip` 文件拖进窗口。示例归档同时包含 `DEFLATE` 条目、`STORED` 条目、UTF-8 文件名、扩展时间戳和归档注释。新版界面位于同站点的 `alt.html`（本地预览为 `http://localhost:8000/alt.html`），两者互不覆盖。
 
 ### 快捷键
 
@@ -60,11 +61,14 @@ python3 -m http.server 8000 --directory _site
 ## 项目结构
 
 ```text
-index.html                  页面外壳
-styles.css                  主题与三栏布局样式
+index.html                  原版页面外壳
+styles.css                  原版主题与三栏布局样式
+alt.html                    新版 fisa lab 页面外壳
+alt.css                     新版纸墨风格与字节图谱样式
 favicon.svg                 站点图标
 src/
-  app.js                    界面状态、渲染、交互与校验流程
+  app.js                    原版界面状态、渲染、交互与校验流程
+  alt.js                    新版界面状态、字节图谱、交互与校验流程
   demo-data.js              内置示例 ZIP（由脚本生成）
   core/
     bytes.js                字节读取、十六进制/ASCII 预览、编码与时间格式
