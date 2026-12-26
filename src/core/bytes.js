@@ -23,6 +23,10 @@ export function u64(bytes, offset) {
   return high * 0x100000000 + low;
 }
 
+export function u64Big(bytes, offset) {
+  return (BigInt(u32(bytes, offset + 4)) << 32n) | BigInt(u32(bytes, offset));
+}
+
 export function formatHex(value, width = 2) {
   if (typeof value === 'bigint') {
     return value.toString(16).toUpperCase().padStart(width, '0');
@@ -172,12 +176,26 @@ export function formatUnixTime(seconds) {
   return `${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 }
 
+const FILETIME_EPOCH_DIFF_MS = 11644473600000n;
+const MAX_DATE_MS = 8640000000000000n;
+
 export function formatFiletime(value) {
   // Windows FILETIME: 100 ns ticks since 1601-01-01 UTC.
-  const millis = value / 10000 - 11644473600000;
-  const d = new Date(millis);
-  if (Number.isNaN(d.getTime())) return `${value}`;
-  return `${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+  let ticks;
+  try {
+    ticks = typeof value === 'bigint' ? value : BigInt(Math.trunc(Number(value)));
+  } catch {
+    return String(value);
+  }
+  const millis = ticks / 10000n - FILETIME_EPOCH_DIFF_MS;
+  if (millis < -MAX_DATE_MS || millis > MAX_DATE_MS) {
+    return `${ticks} (0x${formatHex(ticks, 16)})`;
+  }
+  const d = new Date(Number(millis));
+  if (Number.isNaN(d.getTime())) return `${ticks}`;
+  const match = /^([+-]\d{6}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(d.toISOString());
+  if (!match) return `${ticks}`;
+  return `${match[1]} ${match[2]} UTC`;
 }
 
 export function formatPercent(compressed, uncompressed) {
