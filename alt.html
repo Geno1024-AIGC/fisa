@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fisa lab · File Instruction Set Architecture</title>
+  <meta name="description" content="fisa 的另一套界面：把 ZIP/DEFLATE 当作指令集来拆解的文件反汇编实验台。">
+  <meta name="theme-color" content="#f4efe7">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./alt.css">
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <div class="mast-left">
+        <a class="wordmark" href="./alt.html" aria-label="fisa lab home">
+          <span class="wordmark-box">fisa</span>
+          <span class="wordmark-rest">
+            <span class="wordmark-title">file instruction set architecture</span>
+            <span class="wordmark-sub">alternate lab interface / 原版界面保留于 <a class="inline-link" href="./index.html">index.html</a></span>
+          </span>
+        </a>
+      </div>
+      <div class="mast-right">
+        <div class="file-pill" id="file-pill">
+          <span class="file-pill-dot" id="file-pill-dot"></span>
+          <span class="file-pill-name" id="file-pill-name">未载入</span>
+          <span class="file-pill-meta" id="file-pill-meta"></span>
+        </div>
+        <label class="action-btn action-btn-primary" for="file-input" id="open-btn" tabindex="0" role="button">
+          <span class="btn-glyph">↑</span> 打开 ZIP
+        </label>
+        <input id="file-input" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+        <button class="action-btn" id="demo-btn" type="button"><span class="btn-glyph">◈</span> 示例</button>
+        <button class="action-btn action-btn-ghost" id="export-btn" type="button" title="导出当前反汇编文本"><span class="btn-glyph">↓</span> 导出</button>
+      </div>
+    </header>
+
+    <section class="summary-strip" id="summary-strip">
+      <div class="summary-cell">
+        <div class="summary-k">ARCHIVE</div>
+        <div class="summary-v" id="sum-archive">—</div>
+      </div>
+      <div class="summary-cell">
+        <div class="summary-k">STRUCTURE</div>
+        <div class="summary-v" id="sum-structure">—</div>
+      </div>
+      <div class="summary-cell">
+        <div class="summary-k">SELECTION</div>
+        <div class="summary-v" id="sum-selection">—</div>
+      </div>
+      <div class="summary-cell summary-cell-status">
+        <div class="summary-k">VERIFY</div>
+        <div class="summary-v" id="sum-verify"><span class="verify-tag neutral">等待载入</span></div>
+      </div>
+    </section>
+
+    <section class="map-panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <span class="panel-index">01</span>
+          <span class="panel-name">BYTE MAP</span>
+          <span class="panel-desc">整个文件按容器记录着色；点击色块跳转到记录。</span>
+        </div>
+        <div class="panel-tools" id="map-legend"></div>
+      </div>
+      <div class="byte-map" id="byte-map" aria-label="File byte map"></div>
+      <div class="map-readout" id="map-readout">将鼠标移到色块上查看区域。</div>
+    </section>
+
+    <div class="workspace">
+      <aside class="pane pane-left">
+        <div class="pane-head">
+          <div class="panel-title">
+            <span class="panel-index">02</span>
+            <span class="panel-name">ENTRIES</span>
+          </div>
+          <div class="pane-count" id="entry-count">0</div>
+        </div>
+        <div class="pane-toolbar">
+          <input id="entry-filter" class="filter-input" type="search" placeholder="筛选名称 / 方法…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="entry-list" id="entry-list"></div>
+        <div class="pane-head pane-head-sub">
+          <div class="panel-title">
+            <span class="panel-index">03</span>
+            <span class="panel-name">RECORDS</span>
+          </div>
+          <div class="pane-count" id="record-count">0</div>
+        </div>
+        <div class="record-list" id="record-list"></div>
+      </aside>
+
+      <main class="pane pane-main">
+        <div class="pane-head pane-head-main">
+          <div class="panel-title">
+            <span class="panel-index">04</span>
+            <span class="panel-name" id="main-title">DISASSEMBLY</span>
+            <span class="panel-desc" id="main-desc">选择一个条目查看 DEFLATE 指令流。</span>
+          </div>
+          <div class="main-tabs" id="main-tabs">
+            <button class="tab active" data-tab="stream" type="button">指令流</button>
+            <button class="tab" data-tab="headers" type="button">头部字段</button>
+            <button class="tab" data-tab="hex" type="button">十六进制</button>
+          </div>
+        </div>
+        <div class="main-toolbar" id="main-toolbar"></div>
+        <div class="listing-wrap" id="listing-wrap">
+          <div class="listing-head" id="listing-head">
+            <span class="c-off">OFFSET</span>
+            <span class="c-bits">BITS</span>
+            <span class="c-size">SIZE</span>
+            <span class="c-mnem">MNEMONIC</span>
+            <span class="c-oper">OPERANDS</span>
+            <span class="c-note">NOTE</span>
+          </div>
+          <div class="listing" id="listing"></div>
+        </div>
+        <div class="detail-cards" id="detail-cards" hidden></div>
+      </main>
+
+      <aside class="pane pane-right">
+        <div class="pane-head">
+          <div class="panel-title">
+            <span class="panel-index">05</span>
+            <span class="panel-name">INSPECTOR</span>
+          </div>
+          <div class="pane-count" id="inspector-tag">—</div>
+        </div>
+        <div class="inspector" id="inspector">
+          <div class="empty-note">选择一条指令或记录。</div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="statusbar">
+      <span id="status-left">就绪</span>
+      <span class="status-sep">/</span>
+      <span id="status-mid">fisa lab</span>
+      <span class="status-spacer"></span>
+      <span id="status-right"></span>
+    </footer>
+  </div>
+
+  <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+    <div class="drop-card">
+      <div class="drop-big">DROP ZIP</div>
+      <div class="drop-small">文件只在本机浏览器内解析</div>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/alt.js"></script>
+</body>
+</html>
