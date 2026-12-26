@@ -7,6 +7,7 @@ export async function runTestSuite() {
   const { fixedDistanceTree, fixedLiteralLengthTree } = await import('../src/core/huffman.js');
   const { base64ToBytes, decodeCp437, encodeUtf8, formatFiletime, formatHex, quoteText, u64, u64Big } = await import('../src/core/bytes.js');
   const { decodeExtra, parseExtraFields } = await import('../src/formats/zip/extras.js');
+  const { jpegDisassemblyToText, looksLikeJpeg, parseJpeg, JpegFormatError } = await import('../src/formats/jpeg/parser.js');
 
   const results = [];
 
@@ -282,6 +283,82 @@ export async function runTestSuite() {
       threw = e instanceof ZipFormatError;
     }
     assert(threw, 'expected ZipFormatError');
+  });
+
+  addTest('parseJpeg reads marker segments and baseline entropy-coded scan', () => {
+    const bytes = base64ToBytes(FIXTURES.jpegFixtures.demo.base64);
+    assert(looksLikeJpeg(bytes), 'demo fixture should start with SOI');
+    const jpeg = parseJpeg(bytes, { fileName: 'demo.jpg' });
+    assertEqual(jpeg.format, 'jpeg');
+    assertEqual(jpeg.frame.width, 32);
+    assertEqual(jpeg.frame.height, 32);
+    assertEqual(jpeg.frame.components.length, 3);
+    assertEqual(jpeg.restartInterval, 4);
+    assertEqual(jpeg.eoiOffset, bytes.length - 2);
+    assertEqual(jpeg.warnings.length, 0, jpeg.warnings.map((w) => w.message).join(' | '));
+    assertEqual(jpeg.status.tone, 'ok');
+    assert(jpeg.status.title.includes('校验通过'));
+    assertEqual(jpeg.records[0].mnemonic, 'SOI');
+    assertEqual(jpeg.records[jpeg.records.length - 1].mnemonic, 'EOI');
+    assertEqual(jpeg.records.filter((r) => r.kind === 'RST').length, 3);
+    assertEqual(Object.keys(jpeg.dqt).length, 2);
+    assertEqual(Object.keys(jpeg.dht.dc).length, 2);
+    assertEqual(Object.keys(jpeg.dht.ac).length, 2);
+    const app0 = jpeg.entries.find((e) => e.badge === 'APP0');
+    assertEqual(app0.fields.find((f) => f.name === 'Version').value, '1.1');
+    const scan = jpeg.entries.find((e) => e.kind === 'scan');
+    assert(scan.payload.length > 0);
+    assert(scan.stuffed > 0, 'demo scan should exercise 0xFF00 byte stuffing');
+    const d = scan.disassembly;
+    assert(d, 'baseline scan should be disassembled');
+    assert(!d.error, d.error?.message);
+    assert(!d.truncated, 'scan should decode completely');
+    assertEqual(d.mcuCount, 16);
+    assertEqual(d.expectedMCUs, 16);
+    assertEqual(d.blockCount, 48);
+    const kinds = new Set(d.instructions.map((i) => i.mnemonic));
+    for (const expected of ['DC', 'AC', 'EOB', 'ZRL', 'RST']) {
+      assert(kinds.has(expected), `missing ${expected} instruction`);
+    }
+    assert(d.instructions.every((i) => Number.isInteger(i.bitOffset) && i.bitLength >= 0));
+    assert(d.instructions.some((i) => i.fileOffset != null), 'instructions map back to file offsets');
+  });
+
+  addTest('jpegDisassemblyToText exports marker, segment and scan listings', () => {
+    const jpeg = parseJpeg(base64ToBytes(FIXTURES.jpegFixtures.demo.base64));
+    const stream = jpegDisassemblyToText(jpeg);
+    assert(stream.includes('SOI') && stream.includes('EOI') && stream.includes('DHT'));
+    const scan = jpeg.entries.find((e) => e.kind === 'scan');
+    const text = jpegDisassemblyToText(jpeg, scan);
+    assert(text.includes('fisa JPEG scan disassembly'));
+    assert(text.includes('DC') && text.includes('EOB') && text.includes('RST'));
+    const marker = jpegDisassemblyToText(jpeg, jpeg.entries.find((e) => e.badge === 'SOF0'));
+    assert(marker.includes('Width × Height') && marker.includes('32 × 32'));
+  });
+
+  addTest('parseJpeg rejects non-JPEG and handles truncated files', () => {
+    let threw = false;
+    try {
+      parseJpeg(encodeUtf8('not a jpeg'));
+    } catch (e) {
+      threw = e instanceof JpegFormatError;
+    }
+    assert(threw, 'expected JpegFormatError');
+    const bytes = base64ToBytes(FIXTURES.jpegFixtures.demo.base64);
+    const cut = bytes.subarray(0, bytes.length - 5);
+    const jpeg = parseJpeg(cut);
+    assert(jpeg.warnings.some((w) => w.message.includes('EOI')), 'missing EOI should warn');
+    assertEqual(jpeg.eoiOffset, null);
+  });
+
+  addTest('disassembleJpegScan enforces instruction limit', () => {
+    const jpeg = parseJpeg(base64ToBytes(FIXTURES.jpegFixtures.demo.base64));
+    const scan = jpeg.entries.find((e) => e.kind === 'scan');
+    const limited = parseJpeg(jpeg.bytes, { maxInstructions: 12 });
+    const limitedScan = limited.entries.find((e) => e.kind === 'scan');
+    assert(limitedScan.disassembly.instructions.length <= 13);
+    assert(limitedScan.disassembly.truncated);
+    assert(scan.disassembly.instructions.length > 100);
   });
 
   return results;
