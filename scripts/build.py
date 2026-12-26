@@ -23,7 +23,7 @@ except ImportError:  # executed as a module (python -m scripts.build)
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "_site"
 
-STATIC_FILES = ("index.html", "styles.css", "favicon.svg")
+STATIC_FILES = ("index.html", "styles.css", "favicon.svg", "alt.html", "alt.css")
 STATIC_DIRS = ("src", "samples")
 
 
