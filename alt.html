@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>fisa lab · File Instruction Set Architecture</title>
-  <meta name="description" content="fisa 的另一套界面：把 ZIP/DEFLATE 当作指令集来拆解的文件反汇编实验台。">
+  <meta name="description" content="fisa 的另一套界面：把 ZIP/DEFLATE 与 JPEG 当作指令集来拆解的文件反汇编实验台。">
   <meta name="theme-color" content="#f4efe7">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./alt.css">
@@ -28,10 +28,11 @@
           <span class="file-pill-meta" id="file-pill-meta"></span>
         </div>
         <label class="action-btn action-btn-primary" for="file-input" id="open-btn" tabindex="0" role="button">
-          <span class="btn-glyph">↑</span> 打开 ZIP
+          <span class="btn-glyph">↑</span> 打开文件
         </label>
-        <input id="file-input" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
-        <button class="action-btn" id="demo-btn" type="button"><span class="btn-glyph">◈</span> 示例</button>
+        <input id="file-input" type="file" accept=".zip,.jpg,.jpeg,application/zip,application/x-zip-compressed,image/jpeg" hidden>
+        <button class="action-btn" id="demo-btn" type="button"><span class="btn-glyph">◈</span> ZIP 示例</button>
+        <button class="action-btn" id="demo-jpeg-btn" type="button"><span class="btn-glyph">▣</span> JPEG 示例</button>
         <button class="action-btn action-btn-ghost" id="export-btn" type="button" title="导出当前反汇编文本"><span class="btn-glyph">↓</span> 导出</button>
       </div>
     </header>
@@ -60,7 +61,7 @@
         <div class="panel-title">
           <span class="panel-index">01</span>
           <span class="panel-name">BYTE MAP</span>
-          <span class="panel-desc">整个文件按容器记录着色；点击色块跳转到记录。</span>
+          <span class="panel-desc">整个文件按格式记录着色；点击色块跳转到记录。</span>
         </div>
         <div class="panel-tools" id="map-legend"></div>
       </div>
@@ -101,7 +102,7 @@
           <div class="panel-title">
             <span class="panel-index">04</span>
             <span class="panel-name" id="main-title">DISASSEMBLY</span>
-            <span class="panel-desc" id="main-desc">选择一个条目查看 DEFLATE 指令流。</span>
+            <span class="panel-desc" id="main-desc">选择一个条目查看 DEFLATE / JPEG 熵码指令流。</span>
           </div>
           <div class="main-tabs" id="main-tabs">
             <button class="tab active" data-tab="stream" type="button">指令流</button>
@@ -150,7 +151,7 @@
 
   <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
     <div class="drop-card">
-      <div class="drop-big">DROP ZIP</div>
+      <div class="drop-big">DROP ZIP / JPEG</div>
       <div class="drop-small">文件只在本机浏览器内解析</div>
     </div>
   </div>

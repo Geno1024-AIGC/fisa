@@ -14,8 +14,10 @@ import {
 } from './core/bytes.js';
 import { crc32 } from './core/crc32.js';
 import { disassembleDeflate, disassemblyToText } from './formats/deflate/disasm.js';
-import { parseZip, ZipFormatError } from './formats/zip/parser.js';
+import { jpegDisassemblyToText, looksLikeJpeg, parseJpeg } from './formats/jpeg/parser.js';
+import { parseZip } from './formats/zip/parser.js';
 import { DEMO_ZIP_BASE64 } from './demo-data.js';
+import { DEMO_JPEG_BASE64 } from './demo-jpeg.js';
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) =>
@@ -40,10 +42,22 @@ const KIND_COLORS = {
   DD: 'var(--k-dd)',
   GAP: 'var(--k-gap)',
   PAD: 'var(--k-gap)',
+  SOI: 'var(--k-soi)',
+  APP: 'var(--k-app)',
+  COM: 'var(--k-com)',
+  DQT: 'var(--k-dqt)',
+  DHT: 'var(--k-dht)',
+  SOF: 'var(--k-sof)',
+  DRI: 'var(--k-dri)',
+  SOS: 'var(--k-sos)',
+  SCAN: 'var(--k-scan)',
+  RST: 'var(--k-rst)',
+  EOI: 'var(--k-eoi)',
 };
 
 const state = {
   archive: null,
+  format: null, // zip | jpeg
   fileName: '',
   error: null,
   view: 'entry', // entry | container | warnings
@@ -86,6 +100,10 @@ function formatSize(size) {
   return `${(size / 1024 / 1024).toFixed(2)} MB`;
 }
 
+function isJpeg() {
+  return state.archive?.format === 'jpeg';
+}
+
 function currentEntry() {
   return state.archive && state.entryIndex != null
     ? state.archive.entries[state.entryIndex] ?? null
@@ -93,11 +111,16 @@ function currentEntry() {
 }
 
 function payloadOf(entry) {
-  if (!state.archive || entry.dataOffset == null || entry.dataEnd == null) return new Uint8Array(0);
+  if (!state.archive) return new Uint8Array(0);
+  if (isJpeg() && entry.payload) return entry.payload;
+  if (entry.dataOffset == null || entry.dataEnd == null) return new Uint8Array(0);
   return state.archive.bytes.subarray(entry.dataOffset, entry.dataEnd);
 }
 
 function getDisasm(entry, limit = state.rowLimit) {
+  if (isJpeg()) {
+    return entry.disassembly || { instructions: [], truncated: false, error: null };
+  }
   const cached = state.disasm.get(entry.index);
   if (cached && (cached.limit >= limit || cached.result.complete || cached.result.error)) {
     return cached.result;
@@ -112,6 +135,37 @@ function getDisasm(entry, limit = state.rowLimit) {
 }
 
 function getVerify(entry) {
+  if (isJpeg()) {
+    if (entry.disassembly) {
+      const d = entry.disassembly;
+      const tone = d.error ? 'bad' : d.truncated ? 'warn' : 'ok';
+      return {
+        status: d.error ? 'error' : d.truncated ? 'truncated' : 'verified',
+        tone,
+        icon: d.error ? '✕' : d.truncated ? '!' : '✓',
+        title: d.error ? 'JPEG 熵码流解码失败' : d.truncated ? '熵码流未完整解码' : '基线熵码流校验通过',
+        detail: d.error
+          ? `bit ${d.error.bitOffset} · ${d.error.message}`
+          : `${d.mcuCount} / ${d.expectedMCUs} MCU · ${d.blockCount} 块 · ${formatDecimal(d.instructions.length)} 条指令`,
+        checks: [
+          { label: 'MCU 覆盖', tone: !d.error && !d.truncated ? 'ok' : 'warn', value: `${d.mcuCount} / ${d.expectedMCUs}` },
+          { label: '熵码长度', tone: 'ok', value: `${formatDecimal(d.totalBits / 8)} B · 已用 ${formatDecimal(d.usedBits)} bit` },
+          { label: 'DC 校验', tone: 'ok', value: String(d.dcChecksum) },
+        ],
+        result: d,
+      };
+    }
+    const fields = entry.fields || [];
+    return {
+      status: 'marker',
+      tone: state.archive.warnings.length ? 'warn' : 'ok',
+      icon: state.archive.warnings.length ? '!' : '✓',
+      title: `${entry.badge} 标记段`,
+      detail: `${formatDecimal(entry.dataEnd - entry.dataOffset)} B · ${fields.length} 个字段`,
+      checks: [],
+      result: null,
+    };
+  }
   if (entry.encrypted) {
     return { status: 'encrypted', tone: 'warn', icon: '!', title: '条目已加密', detail: '通用标志位 bit 0 置位；加密载荷不在当前 ZIP ISA 支持范围内。', checks: [] };
   }
@@ -176,8 +230,11 @@ function getVerify(entry) {
 
 function loadBytes(bytes, name) {
   try {
-    const archive = parseZip(bytes);
+    const archive = looksLikeJpeg(bytes)
+      ? parseJpeg(bytes, { fileName: name, maxInstructions: MAX_INSTRUCTION_ROWS })
+      : parseZip(bytes);
     state.archive = archive;
+    state.format = archive.format;
     state.fileName = name;
     state.error = null;
     state.view = 'entry';
@@ -198,6 +255,7 @@ function loadBytes(bytes, name) {
     renderAll();
   } catch (e) {
     state.archive = null;
+    state.format = null;
     state.fileName = name;
     state.error = e;
     state.entryIndex = null;
@@ -210,6 +268,10 @@ function loadBytes(bytes, name) {
 
 function loadDemo() {
   loadBytes(base64ToBytes(DEMO_ZIP_BASE64), 'demo.zip');
+}
+
+function loadJpegDemo() {
+  loadBytes(base64ToBytes(DEMO_JPEG_BASE64), 'demo.jpg');
 }
 
 /* ------------------------------ render ------------------------------ */
@@ -247,11 +309,19 @@ function renderMasthead() {
 function renderSummary() {
   const a = state.archive;
   $('#sum-archive').textContent = a
-    ? `${a.entries.length} entries · ${a.stats ? Object.keys(a.stats).length : ''}`
+    ? `${a.entries.length} entries · ${formatSize(a.size)}`
     : state.error ? '解析失败' : '—';
   if (a) {
-    $('#sum-archive').innerHTML = `${a.entries.length} <span class="dim">entries</span> · ${formatSize(a.size)}`;
-    $('#sum-structure').innerHTML = `${a.records.length} <span class="dim">records</span> · ${a.warnings.length} <span class="dim">warnings</span>${a.zip64 ? ' · <span class="dim">ZIP64</span>' : ''}`;
+    if (isJpeg()) {
+      const frame = a.frame;
+      $('#sum-archive').innerHTML = frame
+        ? `${frame.width}×${frame.height} <span class="dim">· ${frame.components.length}C · ${formatSize(a.size)}</span>`
+        : `JPEG <span class="dim">· ${formatSize(a.size)}</span>`;
+      $('#sum-structure').innerHTML = `${a.records.length} <span class="dim">records</span> · ${a.scanNumber} <span class="dim">scans</span> · ${a.warnings.length} <span class="dim">warnings</span>`;
+    } else {
+      $('#sum-archive').innerHTML = `${a.entries.length} <span class="dim">entries</span> · ${formatSize(a.size)}`;
+      $('#sum-structure').innerHTML = `${a.records.length} <span class="dim">records</span> · ${a.warnings.length} <span class="dim">warnings</span>${a.zip64 ? ' · <span class="dim">ZIP64</span>' : ''}`;
+    }
   } else {
     $('#sum-structure').textContent = '—';
   }
@@ -259,7 +329,7 @@ function renderSummary() {
   const entry = currentEntry();
   const rec = a && state.recordIndex != null ? a.records[state.recordIndex] : null;
   const insn = entry && state.instructionId != null
-    ? state.disasm.get(entry.index)?.result?.instructions.find((r) => r.id === state.instructionId)
+    ? getDisasm(entry).instructions.find((r) => r.id === state.instructionId)
     : null;
   if (insn) {
     $('#sum-selection').innerHTML = `${esc(insn.mnemonic)} <span class="dim">@ ${formatBitAddress(insn.bitOffset)}</span>`;
@@ -271,13 +341,13 @@ function renderSummary() {
     $('#sum-selection').textContent = state.view === 'container' ? '容器记录流' : state.view === 'warnings' ? '解析警告' : '—';
   }
 
-  const verify = entry ? getVerify(entry) : null;
   const tag = $('#sum-verify');
-  if (!verify) {
+  if (!a) {
     tag.innerHTML = '<span class="verify-tag neutral">等待载入</span>';
-  } else if (a && a.warnings.length && state.view === 'warnings') {
+  } else if (a.warnings.length && state.view === 'warnings') {
     tag.innerHTML = `<span class="verify-tag warn">! ${a.warnings.length} 条结构警告</span>`;
   } else {
+    const verify = isJpeg() ? a.status : entry ? getVerify(entry) : a.status;
     tag.innerHTML = `<span class="verify-tag ${verify.tone}">${esc(verify.icon)} ${esc(verify.title)}</span>`;
   }
 }
@@ -288,12 +358,12 @@ function renderByteMap() {
   const readout = $('#map-readout');
   const a = state.archive;
   if (!a) {
-    map.innerHTML = '<div class="empty-note" style="padding:18px 0">载入 ZIP 后在此显示文件字节布局</div>';
+    map.innerHTML = '<div class="empty-note" style="padding:18px 0">载入 ZIP / JPEG 后在此显示文件字节布局</div>';
     legend.innerHTML = '';
     readout.textContent = '将鼠标移到色块上查看区域。';
     return;
   }
-  const kinds = [...new Set(a.records.map((r) => r.kind || r.mnemonic))].slice(0, 8);
+  const kinds = [...new Set(a.records.map((r) => r.kind || r.mnemonic))].slice(0, 12);
   legend.innerHTML = kinds
     .map((k) => {
       const color = KIND_COLORS[k] || KIND_COLORS[k.replace('ZIP64_', '')] || 'var(--k-gap)';
@@ -331,7 +401,7 @@ function renderEntries() {
   }
   const q = state.entryFilter.trim().toLowerCase();
   const filtered = a.entries.filter((e) =>
-    !q || e.name.toLowerCase().includes(q) || e.methodName.toLowerCase().includes(q) || String(e.index) === q,
+    !q || e.name.toLowerCase().includes(q) || e.methodName.toLowerCase().includes(q) || (e.badge && e.badge.toLowerCase().includes(q)) || String(e.index) === q,
   );
   if (!filtered.length) {
     list.innerHTML = '<div class="empty-note">没有匹配的条目</div>';
@@ -341,6 +411,17 @@ function renderEntries() {
     .slice(0, SIDEBAR_CAP)
     .map((e) => {
       const active = state.view === 'entry' && state.entryIndex === e.index;
+      if (isJpeg()) {
+        const cls = e.kind === 'scan' ? 'scan' : 'marker';
+        return `<button type="button" class="entry-item${active ? ' active' : ''}" data-entry="${e.index}">
+          <span class="entry-idx">${String(e.index).padStart(2, '0')}</span>
+          <span class="entry-name-wrap">
+            <span class="entry-name" title="${esc(e.name)}">${esc(e.name)}</span>
+            <span class="entry-meta">${esc(e.meta || '')} · ${hex8(e.dataOffset)}</span>
+          </span>
+          <span class="entry-method ${cls}">${esc(e.badge || e.methodName)}</span>
+        </button>`;
+      }
       const cls = e.method === 8 ? 'deflate' : e.method === 0 ? 'stored' : 'other';
       const label = e.method === 8 ? 'DEF' : e.method === 0 ? 'STO' : String(e.method);
       return `<button type="button" class="entry-item${active ? ' active' : ''}" data-entry="${e.index}">
@@ -411,12 +492,12 @@ function renderMain() {
     tabs.hidden = true;
     toolbar.hidden = true;
     head.hidden = true;
-    listing.innerHTML = `<div class="error-panel"><h2>无法反汇编这个文件</h2><p>${esc(state.error.message)}${state.error.offset != null ? ` @ ${hex8(state.error.offset)}` : ''}</p><button class="tool-btn" id="demo-btn-err" type="button">重新载入示例 ZIP</button></div>`;
+    listing.innerHTML = `<div class="error-panel"><h2>无法反汇编这个文件</h2><p>${esc(state.error.message)}${state.error.offset != null ? ` @ ${hex8(state.error.offset)}` : ''}</p><button class="tool-btn" id="demo-btn-err" type="button">重新载入 ZIP 示例</button> <button class="tool-btn" id="demo-jpeg-btn-err" type="button">重新载入 JPEG 示例</button></div>`;
     return;
   }
   if (!state.archive) {
     title.textContent = 'DISASSEMBLY';
-    desc.textContent = '点击「打开 ZIP」或拖入文件';
+    desc.textContent = '点击「打开文件」或拖入 ZIP / JPEG';
     head.hidden = true;
     listing.innerHTML = '<div class="empty-note">尚无反汇编内容。</div>';
     return;
@@ -469,7 +550,9 @@ function renderMain() {
 
   const verify = getVerify(entry);
   title.textContent = entry.name;
-  desc.textContent = `#${entry.index} · ${entry.methodName} · ${formatDecimal(entry.compressedSize)} → ${formatDecimal(entry.uncompressedSize)} B`;
+  desc.textContent = isJpeg()
+    ? `#${entry.index} · ${entry.methodName} · ${hex8(entry.dataOffset)}..${hex8(Math.max(entry.dataOffset, entry.dataEnd - 1))} · ${formatDecimal(entry.dataEnd - entry.dataOffset)} B`
+    : `#${entry.index} · ${entry.methodName} · ${formatDecimal(entry.compressedSize)} → ${formatDecimal(entry.uncompressedSize)} B`;
   for (const tab of tabs.querySelectorAll('.tab')) {
     tab.classList.toggle('active', tab.dataset.tab === state.tab);
   }
@@ -479,6 +562,27 @@ function renderMain() {
     listing.hidden = true;
     detailCards.hidden = false;
     let html = `<div class="verify-box ${verify.tone}"><span class="verify-title">${esc(verify.icon)} ${esc(verify.title)}</span><span class="verify-detail">${esc(verify.detail)}</span></div>`;
+    if (isJpeg()) {
+      html += card(`${entry.badge || 'SEGMENT'} — ${entry.name}`, entry.dataOffset, kvRows(entry.fields));
+      if (entry.tables?.length) {
+        html += entry.tables.map((t) => {
+          const label = t.tc == null ? `Quantization #${t.id}` : `${t.tc === 0 ? 'DC' : 'AC'} Huffman #${t.th}`;
+          const rows = t.values
+            ? [{ name: 'Values (zigzag)', value: Array.from(t.values).join(', ') }]
+            : [
+                { name: 'Code lengths', value: t.counts.join(', ') },
+                { name: 'Symbols', value: t.symbols.map((s) => formatHex(s, 2)).join(' ') },
+              ];
+          return card(`${label} · ${entry.dataOffset}`, entry.dataOffset, kvRows(rows));
+        }).join('');
+      }
+      if (entry.recordIndex != null && state.archive.records[entry.recordIndex]) {
+        const rec = state.archive.records[entry.recordIndex];
+        if (rec.comment) html += card('Segment note', null, `<div class="preview-block">${esc(rec.comment)}</div>`);
+      }
+      detailCards.innerHTML = html;
+      return;
+    }
     if (entry.lfhRecord) html += card(`Local File Header — ${entry.name}`, entry.lfhRecord.offset, kvRows(entry.lfh.fields));
     if (entry.extraLfh?.length) {
       html += card('Local Extra Fields', null, entry.extraLfh.map((f) => card(f.type || `0x${formatHex(f.id, 4)}`, f.offset, kvRows(f.fields))).join(''));
@@ -498,7 +602,7 @@ function renderMain() {
     listing.hidden = true;
     detailCards.hidden = false;
     const payload = payloadOf(entry);
-    const dis = entry.method === 8 ? state.disasm.get(entry.index)?.result : null;
+    const dis = (isJpeg() || entry.method === 8) ? getDisasm(entry) : null;
     const insn = dis?.instructions.find((r) => r.id === state.instructionId) || null;
     const start = state.hexStart;
     const lines = [];
@@ -510,11 +614,15 @@ function renderMain() {
         bytes.push(`<span class="hex-byte${hl ? ' hl' : ''}">${formatHex(payload[i], 2)}</span>`);
         ascii += payload[i] >= 0x20 && payload[i] <= 0x7e ? String.fromCharCode(payload[i]) : '.';
       }
-      lines.push(`<div class="hex-line"><span class="hex-addr">${hex8(entry.dataOffset + off)}</span><span class="hex-bytes">${bytes.join('')}</span><span class="hex-ascii">${esc(ascii)}</span></div>`);
+      const addr = isJpeg() && entry.kind === 'scan' ? `+${formatHex(off, 6)}` : hex8(entry.dataOffset + off);
+      lines.push(`<div class="hex-line"><span class="hex-addr">${addr}</span><span class="hex-bytes">${bytes.join('')}</span><span class="hex-ascii">${esc(ascii)}</span></div>`);
     }
+    const baseNote = isJpeg() && entry.kind === 'scan'
+      ? `base ${hex8(entry.dataOffset)} · 已还原 ${formatDecimal(entry.stuffed)} 个 0xFF00`
+      : `base ${hex8(entry.dataOffset)}`;
     detailCards.innerHTML = `
       <div class="verify-box ${verify.tone}"><span class="verify-title">${esc(verify.icon)} ${esc(verify.title)}</span><span class="verify-detail">${esc(verify.detail)}</span></div>
-      <div class="card"><div class="card-head">PAYLOAD BYTES <span class="card-off">base ${hex8(entry.dataOffset)} · ${formatDecimal(payload.length)} B</span></div>
+      <div class="card"><div class="card-head">PAYLOAD BYTES <span class="card-off">${baseNote} · ${formatDecimal(payload.length)} B</span></div>
       <div class="card-body"><div class="hex-tools" style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
         <span class="tool-toggle">载荷偏移 <input class="tool-input" id="hex-offset" type="number" min="0" max="${Math.max(0, payload.length - 1)}" value="${start}" style="width:96px;padding:3px 6px;border:1px solid var(--line-strong);background:#fffdf9;font-family:var(--mono);font-size:11px"></span>
         <button class="tool-btn" type="button" data-action="hex-prev">◀ 上一页</button>
@@ -530,16 +638,24 @@ function renderMain() {
   head.innerHTML = '<span class="c-off">OFFSET</span><span class="c-bits">BITS</span><span class="c-size">BYTES</span><span class="c-mnem">MNEMONIC</span><span class="c-oper">OPERANDS</span><span class="c-note">NOTE</span>';
   toolbar.innerHTML = `<span class="verify-tag ${verify.tone}">${esc(verify.icon)} ${esc(verify.title)}</span>
     <span class="tool-sep"></span>
-    <label class="tool-toggle"><input type="checkbox" id="setup-toggle" ${state.showSetup ? 'checked' : ''}> Huffman 建表指令</label>
+    ${isJpeg()
+      ? `<span>${entry.kind === 'scan' ? `基线扫描 · ${formatDecimal(entry.payload.length)} B 熵码 · ${entry.stuffed} 个 0xFF00` : '标记段 · 字段见「头部字段」'}</span>`
+      : `<label class="tool-toggle"><input type="checkbox" id="setup-toggle" ${state.showSetup ? 'checked' : ''}> Huffman 建表指令</label>`}
     <span class="tool-sep"></span>
     <span>${esc(verify.detail)}</span>`;
 
-  if (entry.method !== 8) {
+  if (!isJpeg() && entry.method !== 8) {
     listing.innerHTML = `<div class="empty-note">${entry.method === 0 ? 'STORED 条目没有 DEFLATE 位流；原始载荷请查看「十六进制」或「头部字段」。' : '该压缩方法未支持反汇编；原始载荷请查看「十六进制」。'}</div>`;
     return;
   }
   const dis = verify.result;
-  const rows = dis ? dis.instructions.filter((r) => state.showSetup || (r.kind !== 'setup' && r.kind !== 'table')) : [];
+  if (isJpeg() && !dis) {
+    listing.innerHTML = entry.badge === 'SCAN'
+      ? '<div class="empty-note">渐进 / 扩展扫描暂不反汇编熵码位流；原始熵码字节请查看「十六进制」。</div>'
+      : '<div class="empty-note">标记段没有 Huffman 熵码位流；字段见「头部字段」或「十六进制」。</div>';
+    return;
+  }
+  const rows = dis ? dis.instructions.filter((r) => isJpeg() || state.showSetup || (r.kind !== 'setup' && r.kind !== 'table')) : [];
   const shown = rows.slice(0, state.rowLimit);
   listing.innerHTML = shown
     .map((r) => {
@@ -584,7 +700,7 @@ function renderInspector() {
 
   if (state.instructionId != null && state.view === 'entry' && state.tab === 'stream') {
     const entry = currentEntry();
-    const dis = entry && state.disasm.get(entry.index)?.result;
+    const dis = entry && getDisasm(entry);
     const insn = dis?.instructions.find((r) => r.id === state.instructionId);
     if (insn) {
       tag.textContent = formatBitAddress(insn.bitOffset);
@@ -598,6 +714,9 @@ function renderInspector() {
         bits.push(`<span class="bit-cell on">${bit}</span>`);
       }
       const raw = hexPreview(payload, 24, insn.byteStart, insn.byteEnd - insn.byteStart);
+      const fileRange = insn.fileOffset != null && entry.rawOffsets
+        ? `${hex8(insn.fileOffset)} (${formatDecimal(insn.fileOffset)})`
+        : `${hex8(insn.byteStart)}..${hex8(Math.max(insn.byteStart, insn.byteEnd - 1))}`;
       box.innerHTML = `<div class="insp-section">
           <div class="insp-label">INSTRUCTION</div>
           <div class="insp-title">${esc(insn.mnemonic)}</div>
@@ -605,7 +724,7 @@ function renderInspector() {
           ${kvRows([
             { name: 'Bit offset', value: formatBitAddress(insn.bitOffset) },
             { name: 'Bit length', value: `${insn.bitLength} bits` },
-            { name: 'Byte range', value: `${hex8(insn.byteStart)}..${hex8(insn.byteEnd - 1)} (${insn.byteEnd - insn.byteStart} B)` },
+            { name: 'Byte range', value: fileRange },
             { name: 'Operands', value: insn.operands || '—' },
             { name: 'Block', value: insn.blockIndex == null ? '—' : `#${insn.blockIndex}` },
             ...(insn.detail || []).map((d) => ({ name: d.label, value: d.value })),
@@ -641,7 +760,7 @@ function renderInspector() {
         <div class="insp-label">FIRST BYTES</div>
         <div class="raw-block">${esc(preview || '(empty)')}</div>
       </div>
-      ${rec.entryIndex != null ? `<button class="tool-btn" type="button" data-action="open-entry" data-entry="${rec.entryIndex}">打开条目 #${rec.entryIndex} ▶</button>` : ''}`;
+      ${rec.entryIndex != null || (isJpeg() && rec.scanNumber) ? `<button class="tool-btn" type="button" data-action="open-entry" data-entry="${rec.entryIndex ?? a.entries.find((e) => e.kind === 'scan' && e.scanNumber === rec.scanNumber)?.index}">打开条目 ▶</button>` : ''}`;
     return;
   }
 
@@ -649,6 +768,26 @@ function renderInspector() {
   if (entry) {
     const verify = getVerify(entry);
     tag.textContent = entry.methodName;
+    if (isJpeg()) {
+      const output = entry.disassembly || null;
+      box.innerHTML = `<div class="insp-section">
+          <div class="insp-label">${entry.kind === 'scan' ? 'SCAN' : 'MARKER'} #${entry.index}</div>
+          <div class="insp-title">${esc(entry.name)}</div>
+          <div class="insp-subtitle">${esc(entry.methodName)} · ${formatDecimal(entry.dataEnd - entry.dataOffset)} B · ${hex8(entry.dataOffset)}</div>
+          ${kvRows([
+            ...(entry.fields || []),
+            ...(output ? [
+              { name: 'MCU', value: `${output.mcuCount} / ${output.expectedMCUs}` },
+              { name: 'Blocks', value: String(output.blockCount) },
+              { name: 'Instructions', value: formatDecimal(output.instructions.length) },
+              { name: 'DC checksum', value: String(output.dcChecksum) },
+              ...(output.error ? [{ name: 'Error', value: output.error.message }] : []),
+            ] : []),
+          ])}
+        </div>
+        ${output ? `<div class="insp-section"><div class="insp-label">ENTROPY BITS</div><div class="raw-block">${formatDecimal(output.usedBits)} / ${formatDecimal(output.totalBits)} bits · ${formatDecimal(entry.stuffed)} stuffed 0xFF00</div></div>` : ''}`;
+      return;
+    }
     const output = verify.result?.output || verify.output || null;
     const previewText = output
       ? new TextDecoder('utf-8', { fatal: false }).decode(output.subarray(0, 600))
@@ -676,10 +815,12 @@ function renderInspector() {
 function renderStatus() {
   const v = APP_VERSION || 'fisa dev';
   $('#status-left').textContent = state.archive
-    ? `${state.fileName} · ${formatSize(state.archive.size)} · ${state.archive.entries.length} entries`
+    ? isJpeg()
+      ? `${state.fileName} · JPEG · ${formatSize(state.archive.size)} · ${state.archive.entries.length} entries`
+      : `${state.fileName} · ${formatSize(state.archive.size)} · ${state.archive.entries.length} entries`
     : state.error ? `无法解析 ${state.fileName}` : '就绪';
   const entry = currentEntry();
-  const insn = entry && state.disasm.get(entry.index)?.result?.instructions.find((r) => r.id === state.instructionId);
+  const insn = entry && getDisasm(entry).instructions.find((r) => r.id === state.instructionId);
   $('#status-mid').textContent = insn
     ? `${insn.mnemonic} @ ${formatBitAddress(insn.bitOffset)}`
     : state.recordIndex != null && state.archive
@@ -710,6 +851,10 @@ function selectRecord(index, open = false) {
       selectEntry(rec.entryIndex, rec.mnemonic === 'LFH' || rec.mnemonic === 'CDFH' ? 'headers' : 'stream');
       return;
     }
+    if (isJpeg() && rec.scanNumber) {
+      const entry = state.archive.entries.find((e) => e.kind === 'scan' && e.scanNumber === rec.scanNumber);
+      if (entry) return selectEntry(entry.index, 'stream');
+    }
     state.view = 'container';
   }
   renderAll();
@@ -718,10 +863,9 @@ function selectRecord(index, open = false) {
 function moveSelection(delta) {
   if (state.view === 'entry' && state.tab === 'stream') {
     const entry = currentEntry();
-    if (!entry || entry.method !== 8) return;
-    const dis = state.disasm.get(entry.index)?.result;
-    if (!dis) return;
-    const rows = dis.instructions.filter((r) => state.showSetup || (r.kind !== 'setup' && r.kind !== 'table')).slice(0, state.rowLimit);
+    if (!entry || (!isJpeg() && entry.method !== 8)) return;
+    const dis = getDisasm(entry);
+    const rows = dis.instructions.filter((r) => isJpeg() || state.showSetup || (r.kind !== 'setup' && r.kind !== 'table')).slice(0, state.rowLimit);
     if (!rows.length) return;
     const cur = rows.findIndex((r) => r.id === state.instructionId);
     const next = cur < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, cur + delta));
@@ -753,15 +897,22 @@ function bindEvents() {
     e.target.value = '';
   });
   $('#demo-btn').addEventListener('click', loadDemo);
+  $('#demo-jpeg-btn').addEventListener('click', loadJpegDemo);
   $('#export-btn').addEventListener('click', () => {
     let text = '';
     const entry = currentEntry();
     if (state.view === 'entry' && entry) {
-      const verify = getVerify(entry);
-      if (verify.result) text = disassemblyToText(verify.result, entry.name);
-      else text = `; fisa container view — ${entry.name}\n; method ${entry.method} (${entry.methodName}), ${entry.compressedSize} compressed bytes\n`;
+      if (isJpeg()) {
+        text = jpegDisassemblyToText(state.archive, entry);
+      } else {
+        const verify = getVerify(entry);
+        if (verify.result) text = disassemblyToText(verify.result, entry.name);
+        else text = `; fisa container view — ${entry.name}\n; method ${entry.method} (${entry.methodName}), ${entry.compressedSize} compressed bytes\n`;
+      }
     } else if (state.archive) {
-      text = `fisa container records — ${state.fileName}\n` + state.archive.records.map((r) => `${hex8(r.offset)} ${r.mnemonic.padEnd(10)} ${r.operands || ''}`).join('\n') + '\n';
+      text = isJpeg()
+        ? jpegDisassemblyToText(state.archive)
+        : `fisa container records — ${state.fileName}\n` + state.archive.records.map((r) => `${hex8(r.offset)} ${r.mnemonic.padEnd(10)} ${r.operands || ''}`).join('\n') + '\n';
     }
     if (!text) return toast('当前没有可导出的反汇编内容', true);
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
@@ -835,6 +986,8 @@ function bindEvents() {
     }
     const errDemo = e.target.closest('#demo-btn-err');
     if (errDemo) return loadDemo();
+    const errJpeg = e.target.closest('#demo-jpeg-btn-err');
+    if (errJpeg) return loadJpegDemo();
     const insn = e.target.closest('[data-instr]');
     if (insn) {
       state.instructionId = Number(insn.dataset.instr);
@@ -861,7 +1014,7 @@ function bindEvents() {
     if (btn.dataset.action === 'hex-next') state.hexStart += state.hexRows * 16;
     if (btn.dataset.action === 'hex-jump-insn') {
       const entry = currentEntry();
-      const insn = entry && state.disasm.get(entry.index)?.result?.instructions.find((r) => r.id === state.instructionId);
+      const insn = entry && getDisasm(entry).instructions.find((r) => r.id === state.instructionId);
       if (insn) state.hexStart = Math.max(0, insn.byteStart - 16);
     }
     if (btn.dataset.action === 'open-entry') return selectEntry(Number(btn.dataset.entry));
@@ -879,7 +1032,7 @@ function bindEvents() {
     if (!btn) return;
     if (btn.dataset.action === 'show-hex-insn') {
       const entry = currentEntry();
-      const insn = entry && state.disasm.get(entry.index)?.result?.instructions.find((r) => r.id === state.instructionId);
+      const insn = entry && getDisasm(entry).instructions.find((r) => r.id === state.instructionId);
       if (insn) state.hexStart = Math.max(0, insn.byteStart - 16);
       state.tab = 'hex';
       renderMain();
