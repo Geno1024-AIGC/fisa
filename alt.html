@@ -80,6 +80,11 @@
         <div class="pane-toolbar">
           <input id="entry-filter" class="filter-input" type="search" placeholder="筛选名称 / 方法…" autocomplete="off" spellcheck="false">
         </div>
+        <div class="view-switch" id="view-switch" aria-label="主视图切换">
+          <button class="view-btn active" data-view="entry" type="button">反汇编</button>
+          <button class="view-btn" data-view="container" type="button">容器流</button>
+          <button class="view-btn" data-view="warnings" type="button">警告 <span class="view-badge" id="warn-count">0</span></button>
+        </div>
         <div class="entry-list" id="entry-list"></div>
         <div class="pane-head pane-head-sub">
           <div class="panel-title">
@@ -138,6 +143,7 @@
       <span class="status-sep">/</span>
       <span id="status-mid">fisa lab</span>
       <span class="status-spacer"></span>
+      <span class="status-hint">/ 筛选 · ↑↓ 导航 · Esc 清除</span>
       <span id="status-right"></span>
     </footer>
   </div>

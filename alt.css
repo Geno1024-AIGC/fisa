@@ -504,6 +504,62 @@ pre,
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
+.view-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.view-btn {
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: #f4efe7;
+  padding: 8px 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.view-btn:last-child {
+  border-right: 0;
+}
+
+.view-btn:hover {
+  color: var(--ink);
+  background: #efe8dc;
+}
+
+.view-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  font-weight: 600;
+}
+
+.view-btn.has-warnings {
+  color: var(--warn);
+}
+
+.view-btn.has-warnings.active {
+  background: var(--warn-soft);
+  color: var(--warn);
+  box-shadow: inset 0 -2px 0 var(--warn);
+}
+
+.view-badge {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 3px;
+  margin-left: 3px;
+  border: 1px solid currentColor;
+  font-size: 9px;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .entry-list,
 .record-list,
 .listing,
@@ -1125,6 +1181,14 @@ pre,
   font-weight: 600;
 }
 
+.warn-item[data-warn] {
+  cursor: pointer;
+}
+
+.warn-item[data-warn]:hover {
+  background: #f1dfc2;
+}
+
 /* ---------- status / overlay ---------- */
 .statusbar {
   display: flex;
@@ -1144,6 +1208,11 @@ pre,
 
 .status-spacer {
   flex: 1;
+}
+
+.status-hint {
+  color: var(--ink-faint);
+  font-size: 10px;
 }
 
 .drop-overlay {
