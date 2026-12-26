@@ -5,7 +5,8 @@ export async function runTestSuite() {
   const { crc32 } = await import('../src/core/crc32.js');
   const { BitReader } = await import('../src/core/bitreader.js');
   const { fixedDistanceTree, fixedLiteralLengthTree } = await import('../src/core/huffman.js');
-  const { base64ToBytes, decodeCp437, encodeUtf8, formatHex, quoteText } = await import('../src/core/bytes.js');
+  const { base64ToBytes, decodeCp437, encodeUtf8, formatFiletime, formatHex, quoteText, u64, u64Big } = await import('../src/core/bytes.js');
+  const { decodeExtra, parseExtraFields } = await import('../src/formats/zip/extras.js');
 
   const results = [];
 
@@ -41,6 +42,51 @@ export async function runTestSuite() {
   addTest('byte text helpers escape control characters', () => {
     assertEqual(quoteText('a"b\n'), '"a\\"b\\n"');
     assertEqual(formatHex(0xab, 4), '00AB');
+  });
+
+  addTest('u64Big and formatFiletime handle values beyond safe integers', () => {
+    const filetime = 133485408000000000n;
+    const bytes = new Uint8Array(8);
+    for (let i = 0; i < 8; i++) bytes[i] = Number((filetime >> BigInt(i * 8)) & 0xffn);
+    assertEqual(u64Big(bytes, 0).toString(), filetime.toString());
+    let threw = false;
+    try {
+      u64(bytes, 0);
+    } catch (e) {
+      threw = e instanceof RangeError;
+    }
+    assert(threw, 'safe-number reader should reject values beyond 2^53');
+    assertEqual(formatFiletime(filetime), '2024-01-01 00:00:00 UTC');
+    assertEqual(formatFiletime(0xffffffffffffffffn), '+060056-05-28 05:36:10 UTC');
+    assert(formatFiletime(10n ** 30n).includes('0x'), 'out-of-range FILETIME stays displayable');
+  });
+
+  addTest('NTFS timestamp extra field accepts full 64-bit FILETIME values', () => {
+    const filetime = 134427708000000000n; // 2026-12-26 15:00:00 UTC
+    const payload = new Uint8Array(4 + 4 + 24);
+    const view = new DataView(payload.buffer);
+    view.setUint16(4, 0x0001, true);
+    view.setUint16(6, 24, true);
+    const writeU64 = (offset, value) => {
+      for (let i = 0; i < 8; i++) payload[offset + i] = Number((value >> BigInt(i * 8)) & 0xffn);
+    };
+    writeU64(8, filetime);
+    writeU64(16, filetime);
+    writeU64(24, filetime);
+    const decoded = decodeExtra(0x000a, payload);
+    assertEqual(decoded.parseError, undefined, decoded.parseError);
+    assertEqual(decoded.fields.find((f) => f.name === 'Modification time').value, '2026-12-26 15:00:00 UTC');
+
+    const field = new Uint8Array(4 + payload.length);
+    const fieldView = new DataView(field.buffer);
+    fieldView.setUint16(0, 0x000a, true);
+    fieldView.setUint16(2, payload.length, true);
+    field.set(payload, 4);
+    const parsed = parseExtraFields(field, 0, field.length);
+    assertEqual(parsed.fields.length, 1);
+    assertEqual(parsed.warnings.length, 0, parsed.warnings.map((w) => w.message).join(' | '));
+    assertEqual(parsed.fields[0].parseError, null);
+    assertEqual(parsed.fields[0].fields.find((f) => f.name === 'Access time').value, '2026-12-26 15:00:00 UTC');
   });
 
   addTest('BitReader reads LSB-first fields across bytes', () => {
