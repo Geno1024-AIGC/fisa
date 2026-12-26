@@ -217,12 +217,24 @@ function loadDemo() {
 function renderAll() {
   renderMasthead();
   renderSummary();
+  renderViewSwitch();
   renderByteMap();
   renderEntries();
   renderRecords();
   renderMain();
   renderInspector();
   renderStatus();
+}
+
+function renderViewSwitch() {
+  const a = state.archive;
+  const count = a ? a.warnings.length : 0;
+  $('#warn-count').textContent = String(count);
+  for (const btn of $('#view-switch').querySelectorAll('.view-btn')) {
+    btn.classList.toggle('active', btn.dataset.view === state.view);
+    btn.classList.toggle('has-warnings', btn.dataset.view === 'warnings' && count > 0);
+    btn.disabled = !a && btn.dataset.view !== 'entry';
+  }
 }
 
 function renderMasthead() {
@@ -302,6 +314,10 @@ function renderByteMap() {
     readout.textContent = `显示前 180 / ${a.records.length} 条记录；点击色块查看字段。`;
   } else {
     readout.textContent = `${formatDecimal(a.size)} B · ${a.records.length} 个区域 · 点击色块查看记录字段。`;
+  }
+  const selected = state.recordIndex != null ? a.records[state.recordIndex] : null;
+  if (selected) {
+    readout.textContent = `${selected.mnemonic} · ${hex8(selected.offset)}..${hex8(selected.offset + selected.size - 1)} · ${formatDecimal(selected.size)} B · ${selected.title}`;
   }
 }
 
@@ -771,6 +787,15 @@ function bindEvents() {
     renderInspector();
   });
 
+  $('#view-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('.view-btn');
+    if (!btn || !state.archive || btn.disabled) return;
+    state.view = btn.dataset.view;
+    state.instructionId = null;
+    state.recordIndex = null;
+    renderAll();
+  });
+
   $('#entry-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-entry]');
     if (btn) selectEntry(Number(btn.dataset.entry));
@@ -821,6 +846,12 @@ function bindEvents() {
     }
     const rec = e.target.closest('[data-record]');
     if (rec) selectRecord(Number(rec.dataset.record), e.detail >= 2);
+    const warn = e.target.closest('[data-warn]');
+    if (warn && state.archive) {
+      const w = state.archive.warnings[Number(warn.dataset.warn)];
+      const recIndex = w ? state.archive.records.findIndex((r) => r.offset >= (w.offset ?? 0)) : -1;
+      if (recIndex >= 0) selectRecord(recIndex);
+    }
   });
 
   $('#detail-cards').addEventListener('click', (e) => {
