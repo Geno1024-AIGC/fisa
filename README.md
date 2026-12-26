@@ -143,3 +143,5 @@ python3 scripts/build.py --no-bump --pack 17  # 显式离线值
 `BUILD_COUNT_URL` 与 `BUILD_COUNT_TOKEN` 优先从环境变量读取，其次读取仓库根目录 `local.properties`（已 gitignore，不得提交）。只有网络层连不上且请求尚未发出时，本地才会把这次记入 `.gradle/build-count/fisa/web.state`，`pack` 取「已知总数 + 待补报数」并在下次联网打包时逐条补报；HTTP 4xx/5xx、缺少凭据、请求发出后响应丢失都会直接失败。`GITHUB_ACTIONS=true` 的 CI 不做本地兜底。
 
 GitHub Actions 的 `Deploy Pages` 工作流检出完整历史（`fetch-depth: 0`），运行 Python 与 Node 测试后，用组织 secrets `BUILD_COUNT_TOKEN` / `BUILD_COUNT_URL` 构建 `_site/` 并部署到 GitHub Pages。
+
+若 build-count 服务临时不可达，可在 Actions 页手动触发 `Deploy Pages` 并显式勾选 `skip_build_count`（等价于 `-Ppack.bump=false`，`pack` 默认 `0`，仅用于离线/排障部署）；`push` 触发的正常部署仍必须成功上报 build-count。服务响应丢失时先用只读 `GET` 核对计数，不要盲目重试。
