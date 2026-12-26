@@ -1,0 +1,11 @@
+{
+  "name": "fisa",
+  "private": true,
+  "type": "module",
+  "description": "File formats as instruction set architectures — a web disassembler for file formats.",
+  "scripts": {
+    "test": "node tests/node.mjs",
+    "serve": "python3 -m http.server 8000",
+    "build": "python3 scripts/build.py"
+  }
+}

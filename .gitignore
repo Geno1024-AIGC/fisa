@@ -1,0 +1,16 @@
+# Local secrets (build-count URL/token, signing material) — never commit.
+local.properties
+
+# Generated site output and injected version stamp.
+_site/
+src/version.js
+
+# build-count service offline pending-log (not a source of truth).
+.gradle/
+
+# Python / editor / OS noise.
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
