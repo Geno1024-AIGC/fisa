@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fisa · File Instruction Set Architecture</title>
+  <meta name="description" content="fisa 把文件格式当成指令集架构来反汇编：先支持 ZIP 容器记录与 DEFLATE 位流，网页版、纯静态、离线可用。">
+  <meta name="theme-color" content="#0b1016">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body data-theme="dark">
+  <div id="app" class="app">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="fisa home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+            <rect x="3" y="3" width="26" height="26" rx="7" stroke="currentColor" stroke-width="2"/>
+            <path d="M11 9h11M11 16h8M11 23h5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="22" cy="22" r="2.3" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">fisa</span>
+          <span class="brand-tag">file instruction set architecture</span>
+        </span>
+      </a>
+      <div class="doc-label" id="doc-label">demo.zip</div>
+      <div class="top-actions">
+        <button class="btn btn-primary" id="open-btn" type="button">打开 ZIP</button>
+        <input id="file-input" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+        <button class="btn" id="demo-btn" type="button" title="载入内置示例 ZIP">示例</button>
+        <button class="btn btn-icon" id="theme-btn" type="button" aria-label="切换明暗主题" title="切换主题">☾</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" aria-label="Archive navigator">
+        <section class="side-block">
+          <div class="side-heading">Archive</div>
+          <div class="side-nav">
+            <button class="side-link" id="nav-container" type="button" data-action="view-container">
+              <span class="side-link-icon">▤</span>
+              <span>容器记录</span>
+              <span class="side-count" id="count-records">0</span>
+            </button>
+            <button class="side-link" id="nav-warnings" type="button" data-action="view-warnings">
+              <span class="side-link-icon">⚠</span>
+              <span>解析警告</span>
+              <span class="side-count" id="count-warnings">0</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="side-block entries-block">
+          <div class="side-heading-row">
+            <div class="side-heading">Entries <span class="side-count" id="count-entries">0</span></div>
+          </div>
+          <div class="filter-wrap">
+            <input id="entry-filter" class="filter-input" type="search" placeholder="筛选文件名… (/)" autocomplete="off" spellcheck="false">
+          </div>
+          <div id="entry-list" class="entry-list"></div>
+        </section>
+
+        <section class="side-summary" id="side-summary"></section>
+      </aside>
+
+      <main class="main" id="main">
+        <div class="view-header" id="view-header"></div>
+        <div class="view-body" id="view-body"></div>
+      </main>
+
+      <aside class="inspector" aria-label="Inspector">
+        <div class="inspector-heading">
+          <span class="inspector-title">Inspector</span>
+          <span class="inspector-sub" id="inspector-sub"></span>
+        </div>
+        <div class="inspector-body" id="inspector-body"></div>
+      </aside>
+    </div>
+
+    <footer class="statusbar">
+      <span class="status-left" id="status-left">就绪</span>
+      <span class="status-mid" id="status-mid"></span>
+      <span class="status-right" id="status-right"></span>
+    </footer>
+  </div>
+
+  <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+    <div class="drop-card">
+      <div class="drop-icon">⤓</div>
+      <div class="drop-title">松开以反汇编 ZIP</div>
+      <div class="drop-sub">文件只在本机浏览器内存中解析，不会上传到任何服务器</div>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <noscript>
+    <div class="noscript">fisa 需要启用 JavaScript 才能反汇编文件。</div>
+  </noscript>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
