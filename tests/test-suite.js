@@ -1,0 +1,242 @@
+export async function runTestSuite() {
+  const { FIXTURES } = await import('./fixtures.js');
+  const { disassembleDeflate, disassemblyToText } = await import('../src/formats/deflate/disasm.js');
+  const { parseZip, ZipFormatError } = await import('../src/formats/zip/parser.js');
+  const { crc32 } = await import('../src/core/crc32.js');
+  const { BitReader } = await import('../src/core/bitreader.js');
+  const { fixedDistanceTree, fixedLiteralLengthTree } = await import('../src/core/huffman.js');
+  const { base64ToBytes, decodeCp437, encodeUtf8, formatHex, quoteText } = await import('../src/core/bytes.js');
+
+  const results = [];
+
+  const assert = (condition, message) => {
+    if (!condition) throw new Error(message || 'assertion failed');
+  };
+  const assertEqual = (actual, expected, message) => {
+    if (actual !== expected) {
+      throw new Error(`${message || 'value mismatch'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+  };
+  const assertBytes = (actual, expected, message) => {
+    if (actual.length !== expected.length) {
+      throw new Error(`${message || 'bytes mismatch'}: length ${actual.length} !== ${expected.length}`);
+    }
+    for (let i = 0; i < actual.length; i++) {
+      if (actual[i] !== expected[i]) {
+        throw new Error(`${message || 'bytes mismatch'}: byte ${i} is ${actual[i]}, expected ${expected[i]}`);
+      }
+    }
+  };
+
+  const addTest = (name, fn) => results.push({ name, fn });
+
+  addTest('CRC-32 standard check value', () => {
+    assertEqual(crc32(encodeUtf8('123456789')), 0xcbf43926);
+  });
+
+  addTest('CP437 table has 128 high characters and decodes names', () => {
+    assertEqual(decodeCp437(new Uint8Array([0x80, 0x41, 0xff])), 'ÇA\u00a0');
+  });
+
+  addTest('byte text helpers escape control characters', () => {
+    assertEqual(quoteText('a"b\n'), '"a\\"b\\n"');
+    assertEqual(formatHex(0xab, 4), '00AB');
+  });
+
+  addTest('BitReader reads LSB-first fields across bytes', () => {
+    const reader = new BitReader(new Uint8Array([0b10110101, 0b00000011]));
+    assertEqual(reader.readBits(3), 5);
+    assertEqual(reader.readBits(5), 22);
+    assertEqual(reader.readBits(4), 3);
+    assertEqual(reader.remainingBits(), 4);
+  });
+
+  addTest('fixed Huffman trees produce canonical codes', () => {
+    const lit = fixedLiteralLengthTree();
+    assertEqual(lit.lengths[0], 8);
+    assertEqual(lit.lengths[256], 7);
+    assertEqual(lit.codes[0].code, 0x30);
+    assertEqual(lit.codes[65].code, 0x71);
+    assertEqual(lit.codes[65].bits, 8);
+    const dist = fixedDistanceTree();
+    assertEqual(dist.codes[0].code, 0);
+    assertEqual(dist.codes[0].bits, 5);
+    assertEqual(dist.codes[29].code, 29);
+  });
+
+  for (const vector of FIXTURES.deflateVectors) {
+    addTest(`DEFLATE vector "${vector.name}" round-trips through the disassembler`, () => {
+      const raw = new Uint8Array(vector.raw);
+      const result = disassembleDeflate(raw);
+      assertEqual(result.error, null, `error: ${result.error ? result.error.message : ''}`);
+      assert(result.complete, 'stream should be complete');
+      assert(result.finalSeen, 'final block should be seen');
+      assertBytes(result.output, vector.output, 'decompressed output');
+      assertEqual(result.outputSize, vector.length);
+      assertEqual(result.crc32, vector.crc32);
+      assert(result.instructions.length > 0);
+      result.instructions.forEach((row, index) => assertEqual(row.id, index));
+      assert(result.instructions.some((row) => row.mnemonic === 'ENDBLOCK' || row.mnemonic === 'STORED.DATA'));
+      const text = disassemblyToText(result, vector.name);
+      assert(text.includes('fisa DEFLATE disassembly'));
+      if (vector.name === 'stored') assert(result.stored);
+      if (vector.name === 'fixed') assertEqual(result.blocks[0].type, 'FIXED');
+      if (vector.name === 'dynamic') {
+        assert(result.blocks.some((b) => b.type === 'DYNAMIC'));
+        assert(result.instructions.some((row) => row.kind === 'table'));
+      }
+      if (vector.name === 'dynamic-small') {
+        assert(result.blocks.some((b) => b.type === 'DYNAMIC' || b.type === 'FIXED'));
+      }
+      if (vector.name === 'multi-block') assert(result.blocks.length >= 2);
+    });
+  }
+
+  addTest('DEFLATE disassembly reports reserved block type as an error', () => {
+    const result = disassembleDeflate(new Uint8Array([0b00000111]));
+    assert(!result.complete);
+    assert(result.error);
+    assert(result.instructions.some((row) => row.kind === 'error'));
+    assertEqual(result.finalSeen, false);
+  });
+
+  addTest('DEFLATE disassembly stops cleanly at maxInstructions', () => {
+    const raw = new Uint8Array(FIXTURES.deflateVectors.find((v) => v.name === 'dynamic').raw);
+    const result = disassembleDeflate(raw, { maxInstructions: 5 });
+    assert(result.truncated);
+    assertEqual(result.complete, false);
+    assertEqual(result.error, null);
+    assertEqual(result.instructions.length, 5);
+  });
+
+  addTest('DEFLATE disassembly enforces maxOutput', () => {
+    const raw = new Uint8Array(FIXTURES.deflateVectors.find((v) => v.name === 'dynamic').raw);
+    const result = disassembleDeflate(raw, { maxOutput: 16 });
+    assert(result.error);
+    assert(result.error.message.includes('limit'));
+  });
+
+  addTest('DEFLATE disassembly catches truncated streams', () => {
+    const raw = new Uint8Array(FIXTURES.deflateVectors.find((v) => v.name === 'dynamic').raw).subarray(0, 10);
+    const result = disassembleDeflate(raw);
+    assert(!result.complete);
+    assert(result.error);
+  });
+
+  addTest('parseZip parses the demo archive and all extra fields', () => {
+    const archive = parseZip(base64ToBytes(FIXTURES.zipFixtures.demo.base64));
+    assertEqual(archive.entries.length, 4);
+    assertEqual(archive.warnings.length, 0, `warnings: ${archive.warnings.map((w) => w.message).join(' | ')}`);
+    const names = archive.entries.map((e) => e.name);
+    assertEqual(names.join(','), 'lorem.txt,hello.txt,manifest.json,说明.txt');
+    const lorem = archive.entries[0];
+    assertEqual(lorem.method, 8);
+    assertEqual(lorem.flagInfo.active.length, 0);
+    const ts = lorem.extraLfh.find((f) => f.id === 0x5455);
+    assert(ts, 'extended timestamp extra field should exist');
+    assertEqual(ts.values.mtime, 1798286400);
+    const unicodeEntry = archive.entries[3];
+    assert(unicodeEntry.flags & 0x800, 'UTF-8 flag should be set');
+    assertEqual(unicodeEntry.name, '说明.txt');
+    assertEqual(archive.archiveComment, 'fisa demo archive — generated by scripts/gen_samples.py');
+    assertEqual(archive.stats.entries, 4);
+    assertEqual(archive.records[0].offset, 0);
+    const last = archive.records[archive.records.length - 1];
+    assertEqual(last.offset + last.size, archive.size, 'records should cover the whole archive');
+    for (let i = 1; i < archive.records.length; i++) {
+      const prev = archive.records[i - 1];
+      const cur = archive.records[i];
+      assertEqual(prev.offset + prev.size, cur.offset, `gap before ${cur.mnemonic} at ${cur.offset}`);
+    }
+    assert(archive.records.some((r) => r.mnemonic === 'LFH'));
+    assert(archive.records.some((r) => r.mnemonic === 'CDFH'));
+    assert(archive.records.some((r) => r.mnemonic === 'EXTRA'));
+    assert(archive.records.some((r) => r.mnemonic === 'DATA'));
+    assert(archive.records.some((r) => r.mnemonic === 'EOCD'));
+  });
+
+  addTest('demo archive entries verify through DEFLATE reconstruction', () => {
+    const bytes = base64ToBytes(FIXTURES.zipFixtures.demo.base64);
+    const archive = parseZip(bytes);
+    for (const entry of archive.entries) {
+      const payload = bytes.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
+      assertEqual(payload.length, entry.compressedSize);
+      if (entry.method === 8) {
+        const result = disassembleDeflate(payload);
+        assert(result.complete, `${entry.name}: ${result.error?.message}`);
+        assertEqual(result.outputSize, entry.uncompressedSize, `${entry.name} size`);
+        assertEqual(result.crc32, entry.crc32, `${entry.name} CRC`);
+      } else {
+        assertEqual(entry.method, 0);
+        assertEqual(payload.length, entry.uncompressedSize);
+        assertEqual(crc32(payload), entry.crc32);
+      }
+    }
+  });
+
+  addTest('parseZip resolves ZIP64 sizes, offsets and end records', () => {
+    const archive = parseZip(base64ToBytes(FIXTURES.zipFixtures.zip64.base64));
+    assert(archive.zip64, 'zip64 metadata should exist');
+    assert(archive.locator, 'zip64 locator should exist');
+    assertEqual(archive.entries.length, 1);
+    const entry = archive.entries[0];
+    assertEqual(entry.name, 'z64.txt');
+    assert(entry.compressedSize < 0xffffffff);
+    assertEqual(entry.localHeaderOffset, 0);
+    assertEqual(entry.uncompressedSize, 486);
+    const records = archive.records.map((r) => r.mnemonic);
+    assert(records.includes('ZIP64.EOCD'));
+    assert(records.includes('ZIP64.LOC'));
+    assert(records.includes('EOCD'));
+    const payload = archive.bytes.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
+    const result = disassembleDeflate(payload);
+    assert(result.complete, result.error?.message);
+    assertEqual(result.crc32, entry.crc32);
+    assertEqual(result.outputSize, entry.uncompressedSize);
+  });
+
+  addTest('parseZip reads data descriptor records', () => {
+    const archive = parseZip(base64ToBytes(FIXTURES.zipFixtures.dataDescriptor.base64));
+    assertEqual(archive.entries.length, 1);
+    const entry = archive.entries[0];
+    assertEqual(entry.name, 'dd.txt');
+    assert(entry.hasDataDescriptor);
+    assert(entry.ddRecord, 'data descriptor record should be present');
+    assertEqual(entry.ddRecord.mnemonic, 'DD');
+    assertEqual(entry.ddRecord.fields.find((f) => f.name === 'CRC-32').value, `0x${formatHex(entry.crc32, 8)}`);
+    const payload = archive.bytes.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
+    const result = disassembleDeflate(payload);
+    assert(result.complete, result.error?.message);
+    assertEqual(result.crc32, entry.crc32);
+  });
+
+  addTest('parseZip adjusts offsets for prepended data', () => {
+    const original = base64ToBytes(FIXTURES.zipFixtures.demo.base64);
+    const prefix = encodeUtf8('SELF-EXTRACTING!');
+    const combined = new Uint8Array(prefix.length + original.length);
+    combined.set(prefix, 0);
+    combined.set(original, prefix.length);
+    const archive = parseZip(combined);
+    assertEqual(archive.entries.length, 4);
+    assertEqual(archive.baseOffset, prefix.length);
+    assert(archive.warnings.some((w) => w.message.includes('adjusted')));
+    assert(archive.records[0].mnemonic === 'PAD');
+    assertEqual(archive.records[0].offset, 0);
+    assertEqual(archive.records[0].size, prefix.length);
+    const hello = archive.entries[1];
+    assertEqual(archive.bytes.subarray(hello.dataOffset, hello.dataOffset + hello.compressedSize).length, 74);
+    assertEqual(archive.bytes[hello.dataOffset], 'H'.charCodeAt(0));
+  });
+
+  addTest('parseZip rejects non-ZIP input', () => {
+    let threw = false;
+    try {
+      parseZip(encodeUtf8('not a zip file'));
+    } catch (e) {
+      threw = e instanceof ZipFormatError;
+    }
+    assert(threw, 'expected ZipFormatError');
+  });
+
+  return results;
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fisa tests</title>
+  <style>
+    body { font: 14px/1.5 ui-monospace, monospace; margin: 24px; background: #0d141b; color: #d8e1eb; }
+    h1 { font-size: 18px; }
+    .pass { color: #7ee787; }
+    .fail { color: #ff6b6b; }
+    #summary { font-weight: 700; margin-bottom: 16px; }
+    li { margin: 2px 0; }
+    pre { white-space: pre-wrap; color: #ff8fb3; }
+  </style>
+</head>
+<body>
+  <h1>fisa browser test suite</h1>
+  <div id="summary">Running…</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { runTestSuite } from './test-suite.js';
+
+    const summary = document.getElementById('summary');
+    const list = document.getElementById('results');
+    const out = [];
+
+    try {
+      const tests = await runTestSuite();
+      let failed = 0;
+      for (const { name, fn } of tests) {
+        const li = document.createElement('li');
+        try {
+          await fn();
+          li.className = 'pass';
+          li.textContent = `ok - ${name}`;
+          out.push({ name, ok: true });
+        } catch (error) {
+          failed += 1;
+          li.className = 'fail';
+          li.textContent = `not ok - ${name}`;
+          const pre = document.createElement('pre');
+          pre.textContent = error && error.stack ? error.stack : String(error);
+          li.appendChild(pre);
+          out.push({ name, ok: false, error: String(error) });
+        }
+        list.appendChild(li);
+      }
+      summary.textContent = `${tests.length - failed}/${tests.length} passed`;
+      summary.className = failed === 0 ? 'pass' : 'fail';
+      window.__FISA_TEST_RESULT__ = {
+        total: tests.length,
+        failed,
+        results: out,
+      };
+      document.documentElement.dataset.testStatus = failed === 0 ? 'passed' : 'failed';
+    } catch (error) {
+      summary.textContent = `test runner crashed: ${error}`;
+      summary.className = 'fail';
+      window.__FISA_TEST_RESULT__ = { total: 0, failed: 1, error: String(error) };
+      document.documentElement.dataset.testStatus = 'failed';
+    }
+  </script>
+</body>
+</html>
