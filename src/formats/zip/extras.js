@@ -13,6 +13,7 @@ import {
   u16,
   u32,
   u64,
+  u64Big,
 } from '../../core/bytes.js';
 
 export const EXTRA_NAMES = {
@@ -235,9 +236,9 @@ function decodeNtfs(data) {
       break;
     }
     if (tag === 0x0001 && size >= 24) {
-      const mtime = u64(data, start);
-      const atime = u64(data, start + 8);
-      const ctime = u64(data, start + 16);
+      const mtime = u64Big(data, start);
+      const atime = u64Big(data, start + 8);
+      const ctime = u64Big(data, start + 16);
       fields.push({ name: 'Modification time', value: formatFiletime(mtime) });
       fields.push({ name: 'Access time', value: formatFiletime(atime) });
       fields.push({ name: 'Creation time', value: formatFiletime(ctime) });
