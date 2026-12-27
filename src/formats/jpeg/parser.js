@@ -266,8 +266,9 @@ function parseSof(code, segment, offset, warnings) {
       addWarning(warnings, offset + p + 1, `Invalid sampling factors 0x${formatHex(sampling, 2)} for component ${segment[p]}`);
     }
   }
-  const maxH = Math.max(1, ...components.map((c) => c.h));
-  const maxV = Math.max(1, ...components.map((c) => c.v));
+  let maxH = 1;
+  let maxV = 1;
+  for (const c of components) { if (c.h > maxH) maxH = c.h; if (c.v > maxV) maxV = c.v; }
   return {
     marker: markerName(code),
     precision,
@@ -281,11 +282,10 @@ function parseSof(code, segment, offset, warnings) {
       { name: 'Sample precision', value: `${precision} bits` },
       { name: 'Width × Height', value: `${width} × ${height}` },
       { name: 'Components', value: String(count) },
-      ...components.map((c) => ({
+    ].concat(components.map((c) => ({
         name: `Component ${c.id}`,
         value: `H=${c.h} V=${c.v} · quant #${c.q}`,
-      })),
-    ],
+      }))),
     title: `${markerName(code)} ${width} × ${height} · ${count} component${count === 1 ? '' : 's'}`,
   };
 }
@@ -434,8 +434,9 @@ function scanGrid(frame, sos) {
     const ch = Math.ceil(((frame?.height ?? 8) * c.v) / fMaxV);
     return { cols: Math.ceil(cw / 8), rows: Math.ceil(ch / 8), interleaved: false };
   }
-  const hMax = Math.max(...sos.components.map((c) => c.h));
-  const vMax = Math.max(...sos.components.map((c) => c.v));
+  let hMax = 0;
+  let vMax = 0;
+  for (const c of sos.components) { if (c.h > hMax) hMax = c.h; if (c.v > vMax) vMax = c.v; }
   return {
     cols: Math.ceil((frame?.width ?? 8) / (8 * hMax)),
     rows: Math.ceil((frame?.height ?? 8) / (8 * vMax)),
@@ -475,14 +476,13 @@ export function disassembleJpegScan(scan, context, options = {}) {
     }
     const byteStart = Math.min(Math.floor(row.bitOffset / 8), Math.max(0, payload.length - 1));
     const byteEnd = Math.min(Math.ceil((row.bitOffset + row.bitLength) / 8), payload.length);
-    const full = {
+    const full = Object.assign({
       id: instructions.length,
       kind: 'entropy',
       byteStart,
       byteEnd,
       fileOffset: rawOffsets[byteStart] ?? null,
-      ...row,
-    };
+    }, row);
     instructions.push(full);
     return full;
   }
@@ -677,18 +677,16 @@ export function jpegDisassemblyToText(jpeg, entry = null) {
       return lines.join('\n') + '\n';
     }
     if (entry.fields?.length) {
-      return [
-        `; fisa JPEG segment — ${entry.name}`,
-        ...entry.fields.map((f) => `${f.name.padEnd(24)} ${f.value}`),
-        '',
-      ].join('\n');
+      const out = [`; fisa JPEG segment — ${entry.name}`];
+      for (const f of entry.fields) out.push(`${f.name.padEnd(24)} ${f.value}`);
+      out.push('');
+      return out.join('\n');
     }
   }
-  return [
-    `; fisa JPEG marker stream — ${jpeg.fileName || 'image.jpg'}`,
-    ...jpeg.records.map((r) => `${hex8(r.offset)} ${r.size.toString().padStart(7)} B  ${r.mnemonic.padEnd(8)} ${r.operands || ''}`),
-    '',
-  ].join('\n');
+  const out = [`; fisa JPEG marker stream — ${jpeg.fileName || 'image.jpg'}`];
+  for (const r of jpeg.records) out.push(`${hex8(r.offset)} ${r.size.toString().padStart(7)} B  ${r.mnemonic.padEnd(8)} ${r.operands || ''}`);
+  out.push('');
+  return out.join('\n');
 }
 
 export function looksLikeJpeg(bytes) {
@@ -732,7 +730,7 @@ export function parseJpeg(bytes, options = {}) {
     const rec = makeRecord(kind, offset, size, mnemonic, operands, title, fields, comment);
     rec.index = records.length;
     records.push(rec);
-    const entry = {
+    const entry = Object.assign({
       index: entries.length,
       name: mnemonic === 'SOS' ? `SOS #${scanNumber + 1} · ${extra.scan?.sos.components.map((c) => `C${c.id}`).join(' ') || ''}` : `${mnemonic} · ${title}`,
       badge: mnemonic,
@@ -743,8 +741,7 @@ export function parseJpeg(bytes, options = {}) {
       fields: extra.fields || fields,
       dataOffset: offset,
       dataEnd: offset + size,
-      ...extra,
-    };
+    }, extra || {});
     entries.push(entry);
     return { rec, entry };
   }
@@ -880,7 +877,7 @@ export function parseJpeg(bytes, options = {}) {
     if (SOF_MARKERS.has(code)) {
       const parsed = parseSof(code, segment, segStart, warnings);
       if (parsed) {
-        frame = { ...parsed, offset: markerOffset, markerCode: code };
+        frame = Object.assign({}, parsed, { offset: markerOffset, markerCode: code });
         addSegmentRecord(code, markerOffset, totalSize, 'SOF', name, `${frame.width}×${frame.height} · ${frame.components.length}C`, parsed.title, parsed.fields, '', {
           methodName: frame.progressive ? 'PROGRESSIVE' : 'BASELINE',
           meta: `${frame.width}×${frame.height} · ${frame.components.length} 分量 · ${frame.precision} bit`,
@@ -930,14 +927,14 @@ export function parseJpeg(bytes, options = {}) {
           const keep = Math.max(0, maxScanBytes - payloadLength);
           const partial = current.payload.subarray(0, keep);
           chunks.push({ start: current.start, end: current.start + keep, size: keep, bytes: partial });
-          rawOffsets.push(...current.rawOffsets.slice(0, keep));
+          for (let i = 0; i < keep; i++) rawOffsets.push(current.rawOffsets[i]);
           payloadParts.push(partial);
           payloadLength += keep;
           truncatedEntropy = true;
           break;
         }
         chunks.push({ start: current.start, end: current.end, size: current.payload.length, bytes: current.payload });
-        rawOffsets.push(...current.rawOffsets);
+        for (let i = 0; i < current.rawOffsets.length; i++) rawOffsets.push(current.rawOffsets[i]);
         payloadParts.push(current.payload);
         payloadLength += current.payload.length;
         stuffedTotal += current.stuffed;
@@ -966,11 +963,10 @@ export function parseJpeg(bytes, options = {}) {
       }
 
       const payload = concatBytes(payloadParts, payloadLength);
-      const sosFields = [
-        ...sos.fields,
+      const sosFields = sos.fields.concat([
         { name: 'Entropy bytes', value: `${formatDecimal(payloadLength)} B (${stuffedTotal} stuffed 0xFF00)` },
         { name: 'Restart markers', value: String(restartPositions.length) },
-      ];
+      ]);
       const { rec } = addSegmentRecord(code, markerOffset, scanHeaderSize, 'SOS', name, `scan #${scanNumber} · ${sos.components.map((c) => `C${c.id}`).join(' ')}`, `Start of scan #${scanNumber}`, sosFields, '', {
         name: `SOS #${scanNumber} · ${sos.components.map((c) => `C${c.id}`).join(' ')}`,
         methodName: frame ? (SCAN_KINDS[frame.markerCode] || 'SCAN') : 'SCAN',
@@ -1081,12 +1077,13 @@ export function parseJpeg(bytes, options = {}) {
   }
 
   const oldToNew = new Map();
-  const sorted = [...records].sort((a, b) => a.offset - b.offset);
-  sorted.forEach((r, i) => {
-    oldToNew.set(r.index, i);
-    r.index = i;
-  });
-  records.splice(0, records.length, ...sorted);
+  const sorted = records.slice().sort((a, b) => a.offset - b.offset);
+  for (let i = 0; i < sorted.length; i++) {
+    oldToNew.set(sorted[i].index, i);
+    sorted[i].index = i;
+  }
+  records.length = 0;
+  for (let i = 0; i < sorted.length; i++) records.push(sorted[i]);
   for (const e of entries) {
     if (e.recordIndex != null && oldToNew.has(e.recordIndex)) e.recordIndex = oldToNew.get(e.recordIndex);
   }
@@ -1127,3 +1124,5 @@ function concatBytes(parts, length) {
   }
   return out;
 }
+
+

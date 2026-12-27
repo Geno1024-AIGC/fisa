@@ -107,7 +107,10 @@ export function bytesToBase64(bytes) {
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    const slice = bytes.subarray(i, i + chunk);
+    let part = '';
+    for (let j = 0; j < slice.length; j++) part += String.fromCharCode(slice[j]);
+    binary += part;
   }
   return btoa(binary);
 }
