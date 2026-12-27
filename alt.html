@@ -31,8 +31,16 @@
           <span class="btn-glyph">↑</span> 打开文件
         </label>
         <input id="file-input" type="file" accept=".zip,.jpg,.jpeg,application/zip,application/x-zip-compressed,image/jpeg" hidden>
-        <button class="action-btn" id="demo-btn" type="button"><span class="btn-glyph">◈</span> ZIP 示例</button>
-        <button class="action-btn" id="demo-jpeg-btn" type="button"><span class="btn-glyph">▣</span> JPEG 示例</button>
+        <label class="action-btn action-select-btn" title="载入内置示例">
+          <span class="btn-glyph">◈</span>
+          <span>示例</span>
+          <span class="btn-caret" aria-hidden="true">▾</span>
+          <select id="demo-select" class="action-select" aria-label="选择示例文件">
+            <option value="" selected disabled>选择示例…</option>
+            <option value="zip">ZIP · demo.zip</option>
+            <option value="jpeg">JPEG · demo.jpg</option>
+          </select>
+        </label>
         <button class="action-btn action-btn-ghost" id="export-btn" type="button" title="导出当前反汇编文本"><span class="btn-glyph">↓</span> 导出</button>
       </div>
     </header>

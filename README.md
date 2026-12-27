@@ -35,7 +35,7 @@ python3 scripts/build.py --no-bump
 python3 -m http.server 8000 --directory _site
 ```
 
-打开页面后会自动载入内置示例 `demo.zip`，也可以点击「打开 ZIP」或把 `.zip` 文件拖进窗口。示例归档同时包含 `DEFLATE` 条目、`STORED` 条目、UTF-8 文件名、扩展时间戳和归档注释。新版界面位于同站点的 `alt.html`（本地预览为 `http://localhost:8000/alt.html`），提供「ZIP 示例」与「JPEG 示例」两个按钮，并可按 `FF D8` 魔数自动识别拖入 / 打开的 `.jpg` 文件；两者互不覆盖。
+打开页面后会自动载入内置示例 `demo.zip`，也可以点击「打开 ZIP」或把 `.zip` 文件拖进窗口。示例归档同时包含 `DEFLATE` 条目、`STORED` 条目、UTF-8 文件名、扩展时间戳和归档注释。新版界面位于同站点的 `alt.html`（本地预览为 `http://localhost:8000/alt.html`），通过右上角的「示例」下拉框载入 `demo.zip` / `demo.jpg`，并可按 `FF D8` 魔数自动识别拖入 / 打开的 `.jpg` 文件；两者互不覆盖。
 
 ### 快捷键
 

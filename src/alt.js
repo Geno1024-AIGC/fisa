@@ -896,8 +896,11 @@ function bindEvents() {
     if (file) file.arrayBuffer().then((buf) => loadBytes(new Uint8Array(buf), file.name));
     e.target.value = '';
   });
-  $('#demo-btn').addEventListener('click', loadDemo);
-  $('#demo-jpeg-btn').addEventListener('click', loadJpegDemo);
+  $('#demo-select').addEventListener('change', (e) => {
+    if (e.target.value === 'zip') loadDemo();
+    else if (e.target.value === 'jpeg') loadJpegDemo();
+    e.target.value = '';
+  });
   $('#export-btn').addEventListener('click', () => {
     let text = '';
     const entry = currentEntry();
