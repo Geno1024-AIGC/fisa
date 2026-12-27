@@ -910,9 +910,9 @@ export function parseJpeg(bytes, options = {}) {
       const scanHeaderSize = segEnd - markerOffset;
       const entropyStart = segEnd;
       const baseline = frame && !frame.progressive && !sos.ss && sos.se === 63 && !sos.ah && !sos.al;
-      const maxScanBytes = options.maxScanBytes ?? 4 * 1024 * 1024;
+      const maxScanBytes = options.maxScanBytes ?? 48 * 1024 * 1024;
       const chunks = [];
-      const rawOffsets = [];
+      const rawOffsetParts = [];
       const payloadParts = [];
       const restartPositions = [];
       let payloadLength = 0;
@@ -922,29 +922,35 @@ export function parseJpeg(bytes, options = {}) {
       let truncatedEntropy = false;
 
       for (;;) {
-        if (payloadLength + current.payload.length > maxScanBytes) {
+        const remaining = maxScanBytes - payloadLength;
+        if (!truncatedEntropy && current.payload.length > remaining) {
           addWarning(warnings, current.start, `Scan #${scanNumber} exceeds ${formatDecimal(maxScanBytes)} B limit; entropy disassembly truncated`);
-          const keep = Math.max(0, maxScanBytes - payloadLength);
-          const partial = current.payload.subarray(0, keep);
-          chunks.push({ start: current.start, end: current.start + keep, size: keep, bytes: partial });
-          for (let i = 0; i < keep; i++) rawOffsets.push(current.rawOffsets[i]);
-          payloadParts.push(partial);
-          payloadLength += keep;
+          const keep = Math.max(0, remaining);
+          if (keep > 0) {
+            const partial = current.payload.subarray(0, keep);
+            const partialOffsets = current.rawOffsets.slice(0, keep);
+            chunks.push({ start: current.start, end: current.start + keep, size: keep, bytes: partial });
+            rawOffsetParts.push(partialOffsets);
+            payloadParts.push(partial);
+            payloadLength += keep;
+          }
           truncatedEntropy = true;
-          break;
+          // keep scanning to find the real end marker, but don't store more payload
         }
-        chunks.push({ start: current.start, end: current.end, size: current.payload.length, bytes: current.payload });
-        for (let i = 0; i < current.rawOffsets.length; i++) rawOffsets.push(current.rawOffsets[i]);
-        payloadParts.push(current.payload);
-        payloadLength += current.payload.length;
-        stuffedTotal += current.stuffed;
+        if (!truncatedEntropy) {
+          chunks.push({ start: current.start, end: current.end, size: current.payload.length, bytes: current.payload });
+          rawOffsetParts.push(current.rawOffsets instanceof Uint32Array ? current.rawOffsets : Uint32Array.from(current.rawOffsets));
+          payloadParts.push(current.payload);
+          payloadLength += current.payload.length;
+          stuffedTotal += current.stuffed;
+        }
         entropyEnd = current.end;
         if (current.truncated) {
+          if (!truncatedEntropy) addWarning(warnings, current.start, `Scan #${scanNumber} entropy data reaches EOF without an EOI marker`);
           truncatedEntropy = true;
-          addWarning(warnings, current.start, `Scan #${scanNumber} entropy data reaches EOF without an EOI marker`);
           break;
         }
-        if (current.code >= 0xd0 && current.code <= 0xd7 && !truncatedEntropy) {
+        if (current.code >= 0xd0 && current.code <= 0xd7) {
           const rstOffset = current.markerOffset;
           const rstName = markerName(current.code);
           const rstRec = makeRecord('RST', rstOffset, 2, rstName, hex2(current.code), `${rstName} restart marker`, [
@@ -954,7 +960,7 @@ export function parseJpeg(bytes, options = {}) {
           rstRec.index = records.length;
           rstRec.scanNumber = scanNumber;
           records.push(rstRec);
-          restartPositions.push(payloadLength);
+          if (!truncatedEntropy) restartPositions.push(payloadLength);
           pos = current.codeOffset + 1;
           current = scanEntropy(bytes, pos);
           continue;
@@ -963,6 +969,7 @@ export function parseJpeg(bytes, options = {}) {
       }
 
       const payload = concatBytes(payloadParts, payloadLength);
+      const rawOffsets = concatU32(rawOffsetParts, payloadLength);
       const sosFields = sos.fields.concat([
         { name: 'Entropy bytes', value: `${formatDecimal(payloadLength)} B (${stuffedTotal} stuffed 0xFF00)` },
         { name: 'Restart markers', value: String(restartPositions.length) },
@@ -999,7 +1006,7 @@ export function parseJpeg(bytes, options = {}) {
       };
       entries.push(scanEntry);
 
-      if (baseline) {
+      if (baseline && !truncatedEntropy) {
         disassembly = disassembleJpegScan(scanEntry, {
           payload,
           rawOffsets,
@@ -1011,7 +1018,13 @@ export function parseJpeg(bytes, options = {}) {
           restartInterval,
         }, options);
         scanEntry.disassembly = disassembly;
-        for (const w of disassembly.warnings) addWarning(warnings, scanEntry.dataOffset, w.message);
+        if (Array.isArray(disassembly.warnings)) {
+          for (const w of disassembly.warnings) addWarning(warnings, scanEntry.dataOffset, typeof w === 'string' ? w : w.message);
+        }
+      } else if (truncatedEntropy) {
+        addWarning(warnings, entropyStart, `Scan #${scanNumber} 熵码 ${formatDecimal(payloadLength)} B 超过反汇编上限 ${formatDecimal(maxScanBytes)} B；已完整解析标记结构，已跳过逐指令反汇编（可用十六进制查看原始熵码）。`);
+        disassembly = { instructions: [], warnings: [], truncated: true, error: null, mcuCount: 0, blockCount: 0, expectedMCUs: grid?.count ?? 0, dcChecksum: 0, usedBits: 0, totalBits: payload.length * 8, grid };
+        scanEntry.disassembly = disassembly;
       } else {
         addWarning(warnings, entropyStart, `Scan #${scanNumber} uses progressive/extended coding; only marker headers and raw entropy bytes are disassembled`);
       }
@@ -1117,6 +1130,16 @@ export function parseJpeg(bytes, options = {}) {
 
 function concatBytes(parts, length) {
   const out = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function concatU32(parts, length) {
+  const out = new Uint32Array(length);
   let offset = 0;
   for (const part of parts) {
     out.set(part, offset);
